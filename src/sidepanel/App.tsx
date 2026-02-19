@@ -70,10 +70,9 @@ const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }>
 const USAGE_PRIORITY: UsageType[] = ['background', 'text', 'border', 'other'];
 
 export default function App() {
-  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode } = useColorStore();
+  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey } = useColorStore();
   const [error, setError] = useState<ErrorType>(null);
-  // Select object 클릭 시 해당 요소+자손의 elementId 집합 (null = 전체 표시)
-  const [scopeIds, setScopeIds] = useState<Set<string> | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   // 메시지 핸들러에서 최신 colors에 접근하기 위한 ref
   const colorsRef = useRef<ColorEntry[]>(colors);
   useEffect(() => { colorsRef.current = colors; }, [colors]);
@@ -85,7 +84,6 @@ export default function App() {
     setLoading(true);
     setError(null);
     setSelectedKey(null);
-    setScopeIds(null);
     try {
       let res = null;
 
@@ -118,18 +116,12 @@ export default function App() {
       if (message.type !== 'ELEMENT_PICKED') return;
       const current = colorsRef.current;
 
-      // 클릭된 요소+자손 범위로 목록 필터링
-      const scope = new Set(message.subtreeIds);
-
       // 범위 내 색상만 대상으로 매칭 (SPA re-render로 data-colorlens-id가 없으면 빈 set)
+      const scope = new Set(message.subtreeIds);
       const scoped = current.filter((c) =>
         c.usages.some((u) => scope.has(u.elementId))
       );
 
-      // scope에 매칭 색상이 있으면 해당 범위만 표시, 없으면 전체 표시 유지
-      if (scoped.length > 0) {
-        setScopeIds(scope);
-      }
       // scope가 비어있어도 hexList 기반으로 전체에서 매칭 시도 (SPA re-render 대응)
       const searchIn = scoped.length > 0 ? scoped : current;
 
@@ -147,9 +139,10 @@ export default function App() {
         }
       }
 
-      // 2순위: hexList로 매칭 (우선순위 순)
+      // 2순위: hexList로 매칭 (우선순위 순, 대소문자 무시)
       for (const hex of message.hexList) {
-        const matched = searchIn.filter((c) => c.hex === hex);
+        const normalizedHex = hex.toLowerCase();
+        const matched = searchIn.filter((c) => c.hex.toLowerCase() === normalizedHex);
         if (matched.length > 0) {
           const sorted = [...matched].sort((a, b) =>
             USAGE_PRIORITY.indexOf(a.usageType) - USAGE_PRIORITY.indexOf(b.usageType)
@@ -170,17 +163,26 @@ export default function App() {
     }
   }, [selectedHex]);
 
-  // pick mode 해제 시 범위 필터 초기화
+  // selectedKey 변경 시 해당 카드로 스크롤
   useEffect(() => {
-    if (mode === 'view') setScopeIds(null);
-  }, [mode]);
+    if (!selectedKey || !scrollContainerRef.current) return;
+    const card = scrollContainerRef.current.querySelector(
+      `[data-card-key="${selectedKey}"]`
+    ) as HTMLElement | null;
+    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [selectedKey]);
 
-  // scopeIds가 있으면 해당 범위 내 색상만 표시
-  const displayColors = scopeIds
-    ? colors.filter((c) => c.usages.some((u) => scopeIds.has(u.elementId)))
-    : colors;
+  // 선택 4초 후 자동 해제 (왼쪽 표시 사라짐)
+  useEffect(() => {
+    if (!selectedKey) return;
+    const timer = setTimeout(() => {
+      setSelectedKey(null);
+      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [selectedKey, setSelectedKey]);
 
-  const groups = groupColors(displayColors);
+  const groups = groupColors(colors);
   const totalGroups = GROUP_ORDER.filter((s) => (groups.get(s)?.length ?? 0) > 0);
 
   function renderBody() {
@@ -229,14 +231,6 @@ export default function App() {
       );
     }
 
-    if (displayColors.length === 0) {
-      return (
-        <div className="flex flex-col items-center justify-center h-32 gap-2 text-neutral-600 text-sm">
-          이 요소에 색상이 없습니다
-        </div>
-      );
-    }
-
     return totalGroups.map((source) => {
       const entries = groups.get(source)!;
       return (
@@ -259,9 +253,7 @@ export default function App() {
         <div className="w-5 h-5 rounded-full bg-gradient-to-br from-amber-400 to-rose-500" />
         <span className="text-sm font-semibold text-white">OpenColor</span>
         <span className="ml-auto text-xs text-neutral-500">
-          {scopeIds
-            ? `${displayColors.length} / ${colors.length}개`
-            : colors.length > 0 ? `${colors.length}개 색상` : ''}
+          {colors.length > 0 ? `${colors.length}개 색상` : ''}
         </span>
       </div>
 
@@ -269,7 +261,7 @@ export default function App() {
       <Toolbar onExtract={extractColors} />
 
       {/* 본문 */}
-      <div className="flex-1 overflow-y-auto px-2 pb-2">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-2 pb-2">
         {renderBody()}
       </div>
 

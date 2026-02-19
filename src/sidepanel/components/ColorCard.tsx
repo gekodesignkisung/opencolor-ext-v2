@@ -38,13 +38,6 @@ export default function ColorCard({ entry }: Props) {
   const cardRef = useRef<HTMLDivElement>(null);
   const isSelected = selectedKey === entry.key;
 
-  // 선택 상태가 되면 카드를 뷰포트 내로 스크롤
-  useEffect(() => {
-    if (isSelected) {
-      cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [isSelected]);
-
   // 카드 클릭 시 항상 하이라이트 토글
   function handleCardClick() {
     if (isSelected) {
@@ -121,6 +114,7 @@ export default function ColorCard({ entry }: Props) {
   return (
     <div
       ref={cardRef}
+      data-card-key={entry.key}
       onClick={handleCardClick}
       className={`group relative flex gap-3 px-3 py-2.5 rounded-lg transition-colors ${
         isSelected

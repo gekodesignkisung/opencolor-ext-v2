@@ -350,25 +350,6 @@ function onPickClick(e: Event): void {
     if (!hexList.includes(hex)) hexList.push(hex);
   });
 
-  // 배경이 없으면 가장 가까운 부모의 배경색을 fallback으로 추가
-  const bgRaw = win.getComputedStyle(el).getPropertyValue('background-color').trim();
-  if (isTransparent(bgRaw)) {
-    let parent = el.parentElement;
-    const rootEl = el.ownerDocument.documentElement;
-    while (parent && parent !== rootEl) {
-      const raw = win.getComputedStyle(parent).getPropertyValue('background-color').trim();
-      if (!isTransparent(raw)) {
-        const parsed = parseRgb(raw);
-        if (parsed) {
-          const hex = toHex(parsed[0], parsed[1], parsed[2]);
-          if (!hexList.includes(hex)) hexList.push(hex);
-        }
-        break;
-      }
-      parent = parent.parentElement;
-    }
-  }
-
   const subtreeIds: string[] = [];
   if (elementId) subtreeIds.push(elementId);
   el.querySelectorAll<HTMLElement>('[data-colorlens-id]').forEach((child) => {

@@ -1,1 +1,570 @@
-(()=>{"use strict";function e(e){const t=e.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);return t?[parseInt(t[1]),parseInt(t[2]),parseInt(t[3]),void 0!==t[4]?parseFloat(t[4]):1]:null}function t(e,t,o){return"#"+[e,t,o].map(e=>e.toString(16).padStart(2,"0")).join("")}function o(t){if(!t||"transparent"===t)return!0;const o=e(t);return null!==o&&0===o[3]}const r=["background-color","color","border-color","outline-color"],n={"background-color":["bg-"],color:["text-","decoration-","placeholder-","caret-","accent-"],"border-color":["border-","border-t-","border-r-","border-b-","border-l-","divide-","ring-"],"outline-color":["outline-","ring-"]},s=/^(bg|text|border|border-[trbl]|divide|ring|outline|decoration|placeholder|caret|accent|fill|stroke|from|to|via)-(transparent|black|white|inherit|current|[a-z]+-(?:\d{1,3}|DEFAULT)|[a-z]+)(\/[\d.]+)?$/,c=[{prop:"background-color",type:"background"},{prop:"color",type:"text"},{prop:"border-color",type:"border"},{prop:"outline-color",type:"border"}];function a(){const e=[document];return document.querySelectorAll("iframe").forEach(t=>{try{const o=t.contentDocument;o&&o!==document&&e.push(o)}catch{}}),e}function l(){const e=[],t=new Set;return function o(r){if(r instanceof Document){if(t.has(r))return;t.add(r)}r.querySelectorAll("*").forEach(t=>{if(e.push(t),t.shadowRoot&&o(t.shadowRoot),"IFRAME"===t.tagName)try{const e=t.contentDocument;e&&o(e)}catch{}})}(document),e}function i(){const a=function(){const o=new Map,r=getComputedStyle(document.documentElement);return Array.from(document.styleSheets).forEach(n=>{try{Array.from(n.cssRules||[]).forEach(n=>{if(!(n instanceof CSSStyleRule))return;const s=n.style;for(let n=0;n<s.length;n++){const c=s[n];if(!c.startsWith("--"))continue;let a=r.getPropertyValue(c).trim();if(a||(a=s.getPropertyValue(c).trim()),!a)continue;const l=e(a);if(!l)continue;const i=t(l[0],l[1],l[2]),u=o.get(i)??[];u.includes(c)||o.set(i,[...u,c])}})}catch{}}),o}(),i=function(){const o=new Map;return Array.from(document.styleSheets).forEach(n=>{try{Array.from(n.cssRules||[]).forEach(n=>{if(!(n instanceof CSSStyleRule))return;const s=n.style;r.forEach(r=>{const c=s.getPropertyValue(r).trim();if(!c)return;const a=/var\(--[^)]+\)/.test(c),l=c.match(/var\((--[^),\s]+)/),i=l?.[1],u=e(c);if(!u)return;const d=t(u[0],u[1],u[2]),m=o.get(d)??[];m.push({selector:n.selectorText,prop:r,usesVar:a,varName:i}),o.set(d,m)})})}catch{}}),o}(),u=new Map;return l().forEach((r,l)=>{const d=`cl-${l}`;r.dataset.colorlensId=d;const m=(r.ownerDocument.defaultView??window).getComputedStyle(r);c.forEach(({prop:c,type:l})=>{const f=m.getPropertyValue(c).trim();if(!f||o(f))return;const p=e(f);if(!p)return;const[h,y,g,E]=p,w=t(h,y,g),b=`${w}:${l}`;let v,L,I="stylesheet";if(r.style.getPropertyValue(c).trim())I="inline";else{const e=function(e,t){const o=n[t];if(o)return Array.from(e.classList).find(e=>s.test(e)&&o.some(t=>e.startsWith(t)))}(r,c);if(e)I="tailwind",v=e;else if(a.has(w))I="css-var",L=a.get(w)[0];else{I="stylesheet";const e=(i.get(w)??[]).find(e=>{try{return r.matches(e.selector)}catch{return!1}});if(e){const t=e.selector.match(/\.[\w-]+/g)??[];v=t[t.length-1],e.usesVar&&e.varName&&(L=e.varName)}}}const S={elementId:d,usageType:l,source:I,className:v,cssVarName:L};if(u.has(b)){const e=u.get(b);e.count++,e.usages.push(S),e.sources.includes(I)||e.sources.push(I),v&&"tailwind"===I&&!e.tailwindClasses.includes(v)&&e.tailwindClasses.push(v),v&&"stylesheet"===I&&!e.selectorClasses.includes(v)&&e.selectorClasses.push(v),L&&!e.cssVarNames.includes(L)&&e.cssVarNames.push(L)}else u.set(b,{key:b,hex:w,original:f,usageType:l,usages:[S],count:1,opacity:E,sources:[I],cssVarNames:L?[L]:[],tailwindClasses:v&&"tailwind"===I?[v]:[],selectorClasses:v&&"stylesheet"===I?[v]:[]})})}),Array.from(u.values()).sort((e,t)=>t.count-e.count)}const u="colorlens-highlight",d="colorlens-highlight-style";function m(){a().forEach(e=>{e.querySelectorAll(`.${u}`).forEach(e=>e.classList.remove(u))})}const f="colorlens-pick-hover",p="colorlens-pick-style";let h=!1;function y(e){e.target.ownerDocument.querySelectorAll(`.${f}`).forEach(e=>e.classList.remove(f)),e.target.classList.add(f)}function g(r){const n=r.target;if(!(n instanceof HTMLElement))return;if("IFRAME"===n.tagName)return;r.preventDefault(),r.stopPropagation(),r.stopImmediatePropagation();const s=n,c=s.ownerDocument.defaultView??window,a=s.dataset.colorlensId??"",l=[];if(["background-color","color","border-color","outline-color"].forEach(r=>{const n=c.getComputedStyle(s).getPropertyValue(r).trim();if(!n||o(n))return;const a=e(n);if(!a)return;const i=t(a[0],a[1],a[2]);l.includes(i)||l.push(i)}),o(c.getComputedStyle(s).getPropertyValue("background-color").trim())){let r=s.parentElement;const n=s.ownerDocument.documentElement;for(;r&&r!==n;){const n=c.getComputedStyle(r).getPropertyValue("background-color").trim();if(!o(n)){const o=e(n);if(o){const e=t(o[0],o[1],o[2]);l.includes(e)||l.push(e)}break}r=r.parentElement}}const i=[];a&&i.push(a),s.querySelectorAll("[data-colorlens-id]").forEach(e=>{const t=e.dataset.colorlensId;t&&i.push(t)}),(a||l.length>0)&&chrome.runtime.sendMessage({type:"ELEMENT_PICKED",elementId:a,hexList:l,subtreeIds:i})}function E(e){e.preventDefault(),e.stopPropagation(),e.stopImmediatePropagation()}function w(e){!function(e){if(e.getElementById(p))return;const t=e.createElement("style");t.id=p,t.textContent=`.${f}{outline:2px dashed #6366f1!important;outline-offset:2px!important;cursor:crosshair!important;}*{user-select:none!important;cursor:crosshair!important;}`,(e.head??e.documentElement).appendChild(t)}(e);const t=e.defaultView??window;e.addEventListener("mouseover",y),t.addEventListener("pointerdown",g,!0),t.addEventListener("click",E,!0),t.addEventListener("contextmenu",E,!0),e.body&&(e.body.style.cursor="crosshair")}function b(e){const t=e.defaultView??window;e.removeEventListener("mouseover",y),t.removeEventListener("pointerdown",g,!0),t.removeEventListener("click",E,!0),t.removeEventListener("contextmenu",E,!0),e.querySelectorAll(`.${f}`).forEach(e=>e.classList.remove(f)),e.body&&(e.body.style.cursor=""),e.getElementById(p)?.remove()}let v=null;function L(e){const t=()=>{try{const t=e.contentDocument;t&&!t.getElementById(p)&&w(t)}catch{}};t(),e.addEventListener("load",t)}function I(e=400,t=3e3){return new Promise(o=>{let r;const n=()=>{c.disconnect(),o()},s=()=>{clearTimeout(r),r=setTimeout(n,e)},c=new MutationObserver(s);c.observe(document.body,{childList:!0,subtree:!0,attributes:!0}),setTimeout(n,t),s()})}async function S(e,t){let o=0;for(;o<e.scrollHeight;)e.scrollTop=o,await I(200,800),o+=.75*t;e.scrollTop=0}chrome.runtime.onMessage.addListener((o,r,n)=>{if("PING"===o.type)return n({ok:!0}),!0;const s=o;switch(s.type){case"EXTRACT_COLORS":(async function(){const e=window.innerHeight||800;let t=0;for(;t<document.documentElement.scrollHeight;)window.scrollTo(0,t),await I(200,800),t+=.75*e;window.scrollTo(0,0);const o=new Set;document.querySelectorAll("*").forEach(e=>{const t=e,r=getComputedStyle(t).overflowY;/(auto|scroll)/.test(r)&&t.scrollHeight>t.clientHeight+10&&o.add(t)});for(const e of o)await S(e,e.clientHeight||400);return await I(500,2e3),i()})().then(e=>n({colors:e}));break;case"HIGHLIGHT_COLOR":f=s.hex,m(),a().forEach(o=>{!function(e){if(e.getElementById(d))return;const t=e.createElement("style");t.id=d,t.textContent=`.${u}{outline:2px solid #f59e0b!important;outline-offset:2px!important;transition:outline .15s ease!important;}`,(e.head??e.documentElement).appendChild(t)}(o),o.querySelectorAll("*").forEach(o=>{const r=(o.ownerDocument.defaultView??window).getComputedStyle(o);c.some(({prop:o})=>{const n=e(r.getPropertyValue(o).trim());return!!n&&t(n[0],n[1],n[2])===f})&&o.classList.add(u)})}),n({ok:!0});break;case"CLEAR_HIGHLIGHT":m(),n({ok:!0});break;case"ENABLE_PICK_MODE":h||(h=!0,i(),a().forEach(w),v=new MutationObserver(e=>{for(const t of e)for(const e of t.addedNodes)e instanceof HTMLIFrameElement&&L(e)}),v.observe(document.body,{childList:!0,subtree:!0})),n({ok:!0});break;case"DISABLE_PICK_MODE":h&&(h=!1,v?.disconnect(),v=null,a().forEach(b)),n({ok:!0});break;case"REPLACE_COLOR":!function(o,r){const n=parseInt(r.slice(1,3),16),s=parseInt(r.slice(3,5),16),a=parseInt(r.slice(5,7),16);l().forEach(r=>{const l=r.ownerDocument.defaultView??window;c.forEach(({prop:c})=>{const i=e(l.getComputedStyle(r).getPropertyValue(c).trim());if(!i||t(i[0],i[1],i[2])!==o)return;const u=i[3]<1?`rgba(${n},${s},${a},${i[3]})`:`rgb(${n},${s},${a})`;r.style.setProperty(c,u,"important")})})}(s.from,s.to),n({ok:!0})}var f;return!0})})();
+/******/ (() => { // webpackBootstrap
+/******/ 	"use strict";
+/******/ 	// The require scope
+/******/ 	var __webpack_require__ = {};
+/******/ 	
+/************************************************************************/
+/******/ 	/* webpack/runtime/make namespace object */
+/******/ 	(() => {
+/******/ 		// define __esModule on exports
+/******/ 		__webpack_require__.r = (exports) => {
+/******/ 			if(typeof Symbol !== 'undefined' && Symbol.toStringTag) {
+/******/ 				Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+/******/ 			}
+/******/ 			Object.defineProperty(exports, '__esModule', { value: true });
+/******/ 		};
+/******/ 	})();
+/******/ 	
+/************************************************************************/
+var __webpack_exports__ = {};
+/*!******************************!*\
+  !*** ./src/content/index.ts ***!
+  \******************************/
+__webpack_require__.r(__webpack_exports__);
+// ─── 색상 파싱 유틸 ───────────────────────────────────────────────────────────
+
+function parseRgb(color) {
+  const m = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+  if (!m) return null;
+  return [parseInt(m[1]), parseInt(m[2]), parseInt(m[3]), m[4] !== undefined ? parseFloat(m[4]) : 1];
+}
+function toHex(r, g, b) {
+  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+function isTransparent(color) {
+  if (!color || color === 'transparent') return true;
+  const parsed = parseRgb(color);
+  return parsed !== null && parsed[3] === 0;
+}
+
+// ─── CSS 변수 맵 사전 구축 ────────────────────────────────────────────────────
+// hex → CSS 변수명[] 매핑을 스타일시트에서 추출
+
+function buildCssVarMap() {
+  const varMap = new Map();
+  const rootComputed = getComputedStyle(document.documentElement);
+  Array.from(document.styleSheets).forEach(sheet => {
+    try {
+      Array.from(sheet.cssRules || []).forEach(rule => {
+        if (!(rule instanceof CSSStyleRule)) return;
+        const style = rule.style;
+        for (let i = 0; i < style.length; i++) {
+          const prop = style[i];
+          if (!prop.startsWith('--')) continue;
+          let rawValue = rootComputed.getPropertyValue(prop).trim();
+          if (!rawValue) rawValue = style.getPropertyValue(prop).trim();
+          if (!rawValue) continue;
+          const parsed = parseRgb(rawValue);
+          if (!parsed) continue;
+          const hex = toHex(parsed[0], parsed[1], parsed[2]);
+          const existing = varMap.get(hex) ?? [];
+          if (!existing.includes(prop)) varMap.set(hex, [...existing, prop]);
+        }
+      });
+    } catch {
+      // cross-origin stylesheet는 접근 불가
+    }
+  });
+  return varMap;
+}
+
+// ─── 스타일시트 규칙 맵 구축 ──────────────────────────────────────────────────
+// hex → 해당 색상을 사용하는 CSS 선택자/클래스 목록
+
+const COLOR_PROPS_CSS = ['background-color', 'color', 'border-color', 'outline-color'];
+function buildSheetRuleMap() {
+  const ruleMap = new Map();
+  Array.from(document.styleSheets).forEach(sheet => {
+    try {
+      Array.from(sheet.cssRules || []).forEach(rule => {
+        if (!(rule instanceof CSSStyleRule)) return;
+        const style = rule.style;
+        COLOR_PROPS_CSS.forEach(prop => {
+          const val = style.getPropertyValue(prop).trim();
+          if (!val) return;
+          const usesVar = /var\(--[^)]+\)/.test(val);
+          const varMatch = val.match(/var\((--[^),\s]+)/);
+          const varName = varMatch?.[1];
+          const parsed = parseRgb(val);
+          if (!parsed) return;
+          const hex = toHex(parsed[0], parsed[1], parsed[2]);
+          const existing = ruleMap.get(hex) ?? [];
+          existing.push({
+            selector: rule.selectorText,
+            prop,
+            usesVar,
+            varName
+          });
+          ruleMap.set(hex, existing);
+        });
+      });
+    } catch {
+      // cross-origin
+    }
+  });
+  return ruleMap;
+}
+
+// ─── Tailwind 클래스 감지 ─────────────────────────────────────────────────────
+
+const TW_PROP_PREFIXES = {
+  'background-color': ['bg-'],
+  'color': ['text-', 'decoration-', 'placeholder-', 'caret-', 'accent-'],
+  'border-color': ['border-', 'border-t-', 'border-r-', 'border-b-', 'border-l-', 'divide-', 'ring-'],
+  'outline-color': ['outline-', 'ring-']
+};
+const TW_CLASS_PATTERN = /^(bg|text|border|border-[trbl]|divide|ring|outline|decoration|placeholder|caret|accent|fill|stroke|from|to|via)-(transparent|black|white|inherit|current|[a-z]+-(?:\d{1,3}|DEFAULT)|[a-z]+)(\/[\d.]+)?$/;
+function findTailwindClass(el, prop) {
+  const prefixes = TW_PROP_PREFIXES[prop];
+  if (!prefixes) return undefined;
+  return Array.from(el.classList).find(cls => TW_CLASS_PATTERN.test(cls) && prefixes.some(p => cls.startsWith(p)));
+}
+function extractClassesFromSelector(selector) {
+  return selector.match(/\.[\w-]+/g) ?? [];
+}
+
+// ─── 메인 색상 추출 ───────────────────────────────────────────────────────────
+
+const COLOR_PROP_DEFS = [{
+  prop: 'background-color',
+  type: 'background'
+}, {
+  prop: 'color',
+  type: 'text'
+}, {
+  prop: 'border-color',
+  type: 'border'
+}, {
+  prop: 'outline-color',
+  type: 'border'
+}];
+
+// ─── 도큐먼트 유틸 (iframe + Shadow DOM 지원) ────────────────────────────────
+
+// 접근 가능한 모든 Document (top + 동일 출처 iframe)
+function getAllDocuments() {
+  const docs = [document];
+  document.querySelectorAll('iframe').forEach(iframe => {
+    try {
+      const doc = iframe.contentDocument;
+      if (doc && doc !== document) docs.push(doc);
+    } catch {} // cross-origin
+  });
+  return docs;
+}
+
+// Shadow DOM + 동일 출처 iframe 포함 모든 요소 수집
+function getAllElements() {
+  const result = [];
+  const visitedDocs = new Set();
+  function traverse(root) {
+    if (root instanceof Document) {
+      if (visitedDocs.has(root)) return;
+      visitedDocs.add(root);
+    }
+    root.querySelectorAll('*').forEach(el => {
+      result.push(el);
+      if (el.shadowRoot) traverse(el.shadowRoot);
+      if (el.tagName === 'IFRAME') {
+        try {
+          const doc = el.contentDocument;
+          if (doc) traverse(doc);
+        } catch {} // cross-origin
+      }
+    });
+  }
+  traverse(document);
+  return result;
+}
+function extractColors() {
+  const cssVarMap = buildCssVarMap();
+  const sheetRuleMap = buildSheetRuleMap();
+  // 키: '${hex}:${usageType}' → 같은 색이라도 용도(BG/TXT/BD)가 다르면 별도 카드
+  const colorMap = new Map();
+  getAllElements().forEach((htmlEl, idx) => {
+    const elementId = `cl-${idx}`;
+    htmlEl.dataset.colorlensId = elementId;
+    const win = htmlEl.ownerDocument.defaultView ?? window;
+    const cs = win.getComputedStyle(htmlEl);
+    COLOR_PROP_DEFS.forEach(({
+      prop,
+      type
+    }) => {
+      const raw = cs.getPropertyValue(prop).trim();
+      if (!raw || isTransparent(raw)) return;
+      const parsed = parseRgb(raw);
+      if (!parsed) return;
+      const [r, g, b, a] = parsed;
+      const hex = toHex(r, g, b);
+      const mapKey = `${hex}:${type}`;
+
+      // 소스 감지
+      let source = 'stylesheet';
+      let className;
+      let cssVarName;
+      if (htmlEl.style.getPropertyValue(prop).trim()) {
+        // 1순위: 인라인 스타일
+        source = 'inline';
+      } else {
+        const twClass = findTailwindClass(htmlEl, prop);
+        if (twClass) {
+          // 2순위: Tailwind 클래스
+          source = 'tailwind';
+          className = twClass;
+        } else if (cssVarMap.has(hex)) {
+          // 3순위: CSS 변수
+          source = 'css-var';
+          cssVarName = cssVarMap.get(hex)[0];
+        } else {
+          // 4순위: 일반 stylesheet → 매칭 선택자에서 클래스 추출
+          source = 'stylesheet';
+          const rules = sheetRuleMap.get(hex) ?? [];
+          const matchedRule = rules.find(r => {
+            try {
+              return htmlEl.matches(r.selector);
+            } catch {
+              return false;
+            }
+          });
+          if (matchedRule) {
+            const classes = extractClassesFromSelector(matchedRule.selector);
+            className = classes[classes.length - 1];
+            if (matchedRule.usesVar && matchedRule.varName) {
+              cssVarName = matchedRule.varName;
+            }
+          }
+        }
+      }
+      const usage = {
+        elementId,
+        usageType: type,
+        source,
+        className,
+        cssVarName
+      };
+      if (colorMap.has(mapKey)) {
+        const entry = colorMap.get(mapKey);
+        entry.count++;
+        entry.usages.push(usage);
+        if (!entry.sources.includes(source)) entry.sources.push(source);
+        if (className && source === 'tailwind' && !entry.tailwindClasses.includes(className)) entry.tailwindClasses.push(className);
+        if (className && source === 'stylesheet' && !entry.selectorClasses.includes(className)) entry.selectorClasses.push(className);
+        if (cssVarName && !entry.cssVarNames.includes(cssVarName)) entry.cssVarNames.push(cssVarName);
+      } else {
+        colorMap.set(mapKey, {
+          key: mapKey,
+          hex,
+          original: raw,
+          usageType: type,
+          usages: [usage],
+          count: 1,
+          opacity: a,
+          sources: [source],
+          cssVarNames: cssVarName ? [cssVarName] : [],
+          tailwindClasses: className && source === 'tailwind' ? [className] : [],
+          selectorClasses: className && source === 'stylesheet' ? [className] : []
+        });
+      }
+    });
+  });
+  return Array.from(colorMap.values()).sort((a, b) => b.count - a.count);
+}
+
+// ─── 하이라이트 모드 ─────────────────────────────────────────────────────────
+
+const HIGHLIGHT_CLASS = 'colorlens-highlight';
+const HIGHLIGHT_STYLE_ID = 'colorlens-highlight-style';
+function injectHighlightStyleInDoc(doc) {
+  if (doc.getElementById(HIGHLIGHT_STYLE_ID)) return;
+  const style = doc.createElement('style');
+  style.id = HIGHLIGHT_STYLE_ID;
+  style.textContent = `.${HIGHLIGHT_CLASS}{outline:2px solid #f59e0b!important;outline-offset:2px!important;transition:outline .15s ease!important;}`;
+  (doc.head ?? doc.documentElement).appendChild(style);
+}
+function highlightColor(hex) {
+  clearHighlight();
+  getAllDocuments().forEach(doc => {
+    injectHighlightStyleInDoc(doc);
+    // data-colorlens-id가 React re-render로 사라져도 computed color로 직접 비교
+    doc.querySelectorAll('*').forEach(el => {
+      const win = el.ownerDocument.defaultView ?? window;
+      const cs = win.getComputedStyle(el);
+      const matches = COLOR_PROP_DEFS.some(({
+        prop
+      }) => {
+        const parsed = parseRgb(cs.getPropertyValue(prop).trim());
+        return parsed ? toHex(parsed[0], parsed[1], parsed[2]) === hex : false;
+      });
+      if (matches) el.classList.add(HIGHLIGHT_CLASS);
+    });
+  });
+}
+function clearHighlight() {
+  getAllDocuments().forEach(doc => {
+    doc.querySelectorAll(`.${HIGHLIGHT_CLASS}`).forEach(el => el.classList.remove(HIGHLIGHT_CLASS));
+  });
+}
+
+// ─── 요소 선택 모드 ──────────────────────────────────────────────────────────
+
+const PICK_HOVER_CLASS = 'colorlens-pick-hover';
+const PICK_STYLE_ID = 'colorlens-pick-style';
+function injectPickStyleInDoc(doc) {
+  if (doc.getElementById(PICK_STYLE_ID)) return;
+  const style = doc.createElement('style');
+  style.id = PICK_STYLE_ID;
+  style.textContent = `.${PICK_HOVER_CLASS}{outline:2px dashed #6366f1!important;outline-offset:2px!important;cursor:crosshair!important;}*{user-select:none!important;cursor:crosshair!important;}`;
+  (doc.head ?? doc.documentElement).appendChild(style);
+}
+let pickModeActive = false;
+function onPickHover(e) {
+  // 이벤트가 발생한 document 안에서만 hover 표시 초기화
+  const doc = e.target.ownerDocument;
+  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach(el => el.classList.remove(PICK_HOVER_CLASS));
+  e.target.classList.add(PICK_HOVER_CLASS);
+}
+function onPickClick(e) {
+  const target = e.target;
+  if (!(target instanceof HTMLElement)) return;
+  // iframe 요소 자체 클릭 시 무시 (iframe 내부 리스너가 처리)
+  if (target.tagName === 'IFRAME') return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+  const el = target;
+  const win = el.ownerDocument.defaultView ?? window;
+  const elementId = el.dataset.colorlensId ?? '';
+  const propOrder = ['background-color', 'color', 'border-color', 'outline-color'];
+  const hexList = [];
+  propOrder.forEach(prop => {
+    const raw = win.getComputedStyle(el).getPropertyValue(prop).trim();
+    if (!raw || isTransparent(raw)) return;
+    const parsed = parseRgb(raw);
+    if (!parsed) return;
+    const hex = toHex(parsed[0], parsed[1], parsed[2]);
+    if (!hexList.includes(hex)) hexList.push(hex);
+  });
+  const subtreeIds = [];
+  if (elementId) subtreeIds.push(elementId);
+  el.querySelectorAll('[data-colorlens-id]').forEach(child => {
+    const cid = child.dataset.colorlensId;
+    if (cid) subtreeIds.push(cid);
+  });
+  if (elementId || hexList.length > 0) {
+    chrome.runtime.sendMessage({
+      type: 'ELEMENT_PICKED',
+      elementId,
+      hexList,
+      subtreeIds
+    });
+  }
+}
+
+// pick mode에서 click/contextmenu 이벤트의 기본 동작(링크 이동 등)을 차단
+function suppressEvent(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+}
+function setupPickInDoc(doc) {
+  injectPickStyleInDoc(doc);
+  const win = doc.defaultView ?? window;
+  doc.addEventListener('mouseover', onPickHover);
+  // pointerdown: 요소 선택 로직 실행
+  win.addEventListener('pointerdown', onPickClick, true);
+  // click/contextmenu: 링크 이동, 기본 메뉴 등 모두 차단
+  win.addEventListener('click', suppressEvent, true);
+  win.addEventListener('contextmenu', suppressEvent, true);
+  if (doc.body) doc.body.style.cursor = 'crosshair';
+}
+function teardownPickInDoc(doc) {
+  const win = doc.defaultView ?? window;
+  doc.removeEventListener('mouseover', onPickHover);
+  win.removeEventListener('pointerdown', onPickClick, true);
+  win.removeEventListener('click', suppressEvent, true);
+  win.removeEventListener('contextmenu', suppressEvent, true);
+  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach(el => el.classList.remove(PICK_HOVER_CLASS));
+  if (doc.body) doc.body.style.cursor = '';
+  doc.getElementById(PICK_STYLE_ID)?.remove();
+}
+let pickModeObserver = null;
+
+// iframe이 로드된 후 pick mode 설정
+function setupPickOnIframe(iframe) {
+  const trySetup = () => {
+    try {
+      const doc = iframe.contentDocument;
+      if (doc && !doc.getElementById(PICK_STYLE_ID)) setupPickInDoc(doc);
+    } catch {} // cross-origin
+  };
+  trySetup();
+  iframe.addEventListener('load', trySetup);
+}
+function enablePickMode() {
+  if (pickModeActive) return;
+  pickModeActive = true;
+  extractColors(); // 빠른 재스캔으로 data-colorlens-id 최신화
+  getAllDocuments().forEach(setupPickInDoc);
+
+  // React가 나중에 추가하는 iframe도 감지해서 pick mode 적용
+  pickModeObserver = new MutationObserver(mutations => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (node instanceof HTMLIFrameElement) {
+          setupPickOnIframe(node);
+        }
+      }
+    }
+  });
+  pickModeObserver.observe(document.body, {
+    childList: true,
+    subtree: true
+  });
+}
+function disablePickMode() {
+  if (!pickModeActive) return;
+  pickModeActive = false;
+  pickModeObserver?.disconnect();
+  pickModeObserver = null;
+  getAllDocuments().forEach(teardownPickInDoc);
+}
+
+// ─── 색상 교체 ───────────────────────────────────────────────────────────────
+
+function replaceColor(fromHex, toHexVal) {
+  const r = parseInt(toHexVal.slice(1, 3), 16);
+  const g = parseInt(toHexVal.slice(3, 5), 16);
+  const b = parseInt(toHexVal.slice(5, 7), 16);
+  // iframe 포함 모든 요소에서 색상 교체
+  getAllElements().forEach(el => {
+    const win = el.ownerDocument.defaultView ?? window;
+    COLOR_PROP_DEFS.forEach(({
+      prop
+    }) => {
+      const parsed = parseRgb(win.getComputedStyle(el).getPropertyValue(prop).trim());
+      if (!parsed || toHex(parsed[0], parsed[1], parsed[2]) !== fromHex) return;
+      const newColor = parsed[3] < 1 ? `rgba(${r},${g},${b},${parsed[3]})` : `rgb(${r},${g},${b})`;
+      el.style.setProperty(prop, newColor, 'important');
+    });
+  });
+}
+
+// ─── 스크롤 후 색상 추출 (lazy-loading SPA 대응) ─────────────────────────────
+
+// DOM 변경이 멈출 때까지 최대 maxWait ms 대기 (API fetch + React render 완료 감지)
+function waitForDomStable(quietMs = 400, maxWait = 3000) {
+  return new Promise(resolve => {
+    let timer;
+    const done = () => {
+      observer.disconnect();
+      resolve();
+    };
+    const reset = () => {
+      clearTimeout(timer);
+      timer = setTimeout(done, quietMs);
+    };
+    const observer = new MutationObserver(reset);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true
+    });
+
+    // 최대 대기 보장
+    setTimeout(done, maxWait);
+    reset(); // 초기 타이머 시작
+  });
+}
+async function scrollContainer(el, viewportH) {
+  let pos = 0;
+  while (pos < el.scrollHeight) {
+    el.scrollTop = pos;
+    await waitForDomStable(200, 800); // 각 스크롤 위치에서 DOM 안정화 대기
+    pos += viewportH * 0.75;
+  }
+  el.scrollTop = 0;
+}
+async function scrollAndExtract() {
+  const winH = window.innerHeight || 800;
+
+  // 1. window 스크롤 + DOM 안정화 대기
+  let winPos = 0;
+  while (winPos < document.documentElement.scrollHeight) {
+    window.scrollTo(0, winPos);
+    await waitForDomStable(200, 800);
+    winPos += winH * 0.75;
+  }
+  window.scrollTo(0, 0);
+
+  // 2. 페이지 내 독립 스크롤 컨테이너 탐색 및 스크롤
+  const scrollables = new Set();
+  document.querySelectorAll('*').forEach(el => {
+    const h = el;
+    const ov = getComputedStyle(h).overflowY;
+    if (/(auto|scroll)/.test(ov) && h.scrollHeight > h.clientHeight + 10) {
+      scrollables.add(h);
+    }
+  });
+  for (const el of scrollables) {
+    await scrollContainer(el, el.clientHeight || 400);
+  }
+
+  // 3. 최종 안정화
+  await waitForDomStable(500, 2000);
+  return extractColors();
+}
+
+// ─── 메시지 리스너 ───────────────────────────────────────────────────────────
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  // Background의 ping 응답 (content script 존재 확인용)
+  if (message.type === 'PING') {
+    sendResponse({
+      ok: true
+    });
+    return true;
+  }
+  const msg = message;
+  switch (msg.type) {
+    case 'EXTRACT_COLORS':
+      scrollAndExtract().then(colors => sendResponse({
+        colors
+      }));
+      break;
+    case 'HIGHLIGHT_COLOR':
+      highlightColor(msg.hex);
+      sendResponse({
+        ok: true
+      });
+      break;
+    case 'CLEAR_HIGHLIGHT':
+      clearHighlight();
+      sendResponse({
+        ok: true
+      });
+      break;
+    case 'ENABLE_PICK_MODE':
+      enablePickMode();
+      sendResponse({
+        ok: true
+      });
+      break;
+    case 'DISABLE_PICK_MODE':
+      disablePickMode();
+      sendResponse({
+        ok: true
+      });
+      break;
+    case 'REPLACE_COLOR':
+      replaceColor(msg.from, msg.to);
+      sendResponse({
+        ok: true
+      });
+      break;
+  }
+  return true;
+});
+
+/******/ })()
+;
+//# sourceMappingURL=content.js.map
