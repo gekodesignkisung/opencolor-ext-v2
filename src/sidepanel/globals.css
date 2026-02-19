@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 13px;
+}
+
+/* 동적 색상 박스: CSS 변수를 부모에서 받아 배경색으로 적용 */
+.cl-color-box {
+  background-color: var(--cl-color, #000);
+}
