@@ -7,6 +7,21 @@ chrome.action.onClicked.addListener((tab) => {
   }
 });
 
+// Side Panel이 닫힐 때 pick mode 자동 해제
+// Side Panel은 마운트 시 'sidepanel' 포트를 연결하고, 닫힐 때 Chrome이 자동으로 포트를 끊음
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'sidepanel') return;
+  port.onDisconnect.addListener(async () => {
+    try {
+      // 마지막으로 라우팅했던 탭에 DISABLE_PICK_MODE 전송
+      const { ocLastTabId } = await chrome.storage.session.get('ocLastTabId') as { ocLastTabId?: number };
+      if (ocLastTabId) {
+        chrome.tabs.sendMessage(ocLastTabId, { type: 'DISABLE_PICK_MODE' }).catch(() => {});
+      }
+    } catch {}
+  });
+});
+
 // Content Script가 탭에 주입되어 있는지 확인 후, 없으면 주입
 async function ensureContentScript(tabId: number): Promise<boolean> {
   try {
@@ -29,9 +44,16 @@ async function ensureContentScript(tabId: number): Promise<boolean> {
   }
 }
 
-// Side Panel에서 오는 메시지를 현재 탭의 Content Script로 전달
+// 메시지 라우팅:
+//   Content Script → (sender.tab 있음) → Background가 Side Panel로 포워딩
+//   Side Panel     → (sender.tab 없음) → Background가 Content Script로 전달
 chrome.runtime.onMessage.addListener(
-  (message: MessageToContent, _sender, sendResponse) => {
+  (message: MessageToContent, sender, sendResponse) => {
+    if (sender.tab) {
+      // content script 발신 메시지 (ELEMENT_PICKED 등) — storage.session으로 처리하므로 여기서는 무시
+      sendResponse(null);
+      return true;
+    }
     (async () => {
       // 활성 탭 조회
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -41,6 +63,9 @@ chrome.runtime.onMessage.addListener(
         sendResponse(null);
         return;
       }
+
+      // 마지막으로 서비스한 탭 ID 저장 (side panel 닫힘 감지 시 pick mode 해제용)
+      chrome.storage.session.set({ ocLastTabId: tab.id }).catch(() => {});
 
       // content script 확인/주입
       const ready = await ensureContentScript(tab.id);

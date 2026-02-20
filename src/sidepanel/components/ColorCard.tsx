@@ -14,12 +14,12 @@ const USAGE_LABEL: Record<string, string> = {
   other: 'ETC',
 };
 
-// 소스별 배지 스타일
-const SOURCE_BADGE: Record<ColorSource, { label: string; className: string }> = {
-  'css-var':    { label: 'VAR',  className: 'bg-violet-900/60 text-violet-300 border border-violet-700' },
-  'tailwind':   { label: 'TW',   className: 'bg-cyan-900/60 text-cyan-300 border border-cyan-700' },
-  'inline':     { label: 'INL',  className: 'bg-amber-900/60 text-amber-300 border border-amber-700' },
-  'stylesheet': { label: 'CSS',  className: 'bg-neutral-800 text-neutral-400 border border-neutral-600' },
+// 소스별 배지 스타일 (피그마 디자인)
+const SOURCE_BADGE: Record<ColorSource, { label: string; bg: string }> = {
+  'css-var':    { label: 'VAR', bg: '#b8fbc2' },
+  'tailwind':   { label: 'TW',  bg: '#b4e0ff' },
+  'inline':     { label: 'INL', bg: '#ffd6aa' },
+  'stylesheet': { label: 'CSS', bg: '#e2d5ff' },
 };
 
 function sendToContent(message: object) {
@@ -27,7 +27,7 @@ function sendToContent(message: object) {
 }
 
 export default function ColorCard({ entry }: Props) {
-  const { selectedKey, setSelectedKey, updateColorHex } = useColorStore();
+  const { pickerKey, setPickerKey, updateColorHex, pickedKeys } = useColorStore();
   const [showPicker, setShowPicker] = useState(false);
   const [editingHex, setEditingHex] = useState(false);
   const [hexInput, setHexInput] = useState(entry.hex);
@@ -36,17 +36,29 @@ export default function ColorCard({ entry }: Props) {
   const originalHexRef = useRef(entry.hex); // 피커 열 때의 원본 hex
   const inputRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const isSelected = selectedKey === entry.key;
 
-  // 카드 클릭 시 항상 하이라이트 토글
-  function handleCardClick() {
-    if (isSelected) {
-      setSelectedKey(null);
-      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
-    } else {
-      setSelectedKey(entry.key);
-      sendToContent({ type: 'HIGHLIGHT_COLOR', hex: entry.hex });
+  // pick 모드에서 클릭한 요소의 색상 그룹에 포함 여부
+  const isPicked = pickedKeys.includes(entry.key);
+
+  // pick mode에서 객체 클릭 시 자동으로 피커 오픈
+  useEffect(() => {
+    if (pickerKey === entry.key) {
+      originalHexRef.current = entry.hex;
+      setLocalHex(entry.hex);
+      setShowPicker(true);
+      setPickerKey(null); // 소비 후 초기화
     }
+  }, [pickerKey, entry.key, entry.hex, setPickerKey]);
+
+  // 수정 여부 (initialHex와 현재값이 다를 때)
+  const isModified = entry.initialHex !== entry.hex;
+
+  function handleReset(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!isModified) return;
+    sendToContent({ type: 'REPLACE_COLOR', from: entry.hex, to: entry.initialHex });
+    updateColorHex(entry.hex, entry.initialHex);
+    setLocalHex(entry.initialHex);
   }
 
   function handleColorBoxClick(e: React.MouseEvent) {
@@ -115,24 +127,21 @@ export default function ColorCard({ entry }: Props) {
     <div
       ref={cardRef}
       data-card-key={entry.key}
-      onClick={handleCardClick}
-      className={`group relative flex gap-3 px-3 py-2.5 rounded-lg transition-colors ${
-        isSelected
-          ? 'bg-neutral-700 ring-1 ring-amber-400'
-          : 'bg-neutral-900 hover:bg-neutral-800'
-      } cursor-pointer`}
+      className={`relative flex items-center h-[60px] shadow-[0px_3px_6px_rgba(0,0,0,0.1)] transition-all ${
+        isPicked ? 'ring-2 ring-[#4b6bfb]' : ''
+      }`}
     >
-      {/* 색상 박스 - localHex로 실시간 색상 반영 */}
-      <div
-        className="relative flex-shrink-0"
-        style={{ '--cl-color': localHex } as React.CSSProperties}
-      >
+      {/* 60x60 콜러 박스 */}
+      <div className="relative shrink-0" style={{ '--cl-color': localHex } as React.CSSProperties}>
         <button
           type="button"
           onClick={handleColorBoxClick}
-          title="색상 피커 열기"
-          className="cl-color-box w-10 h-10 rounded-lg border border-white/10 shadow hover:scale-105 transition-transform"
+          title="컴러 피커 열기"
+          className="cl-color-box w-[60px] h-[60px] block"
         />
+        {isModified && (
+          <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-white/70 ring-1 ring-white" title="수정됨" />
+        )}
         {showPicker && (
           <ColorPickerPopup
             color={localHex}
@@ -142,72 +151,85 @@ export default function ColorCard({ entry }: Props) {
         )}
       </div>
 
-      {/* 색상 정보 */}
-      <div className="flex-1 min-w-0">
-        {/* 첫 줄: HEX + 소스 배지 + 사용 유형 */}
-        <div className="flex items-center gap-2">
+      {/* 정보 영역 */}
+      <div className="flex-1 min-w-0 px-3 flex flex-col justify-center gap-1 overflow-hidden h-full bg-gradient-to-r from-transparent to-white">
+        {/* 첫 줄: 이름 (cssVar / TW 클래스 / 셀렉터) */}
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+          {metaTags.length > 0 ? metaTags.map((tag) => (
+            <span key={tag} className="font-semibold text-[13px] text-[#333] truncate max-w-[180px]" title={tag}>{tag}</span>
+          )) : (
+            <span className="font-semibold text-[13px] text-[#333]">{entry.hex.toUpperCase()}</span>
+          )}
+        </div>
+
+        {/* 둘째 줄: HEX + 배지들 */}
+        <div className="flex items-center justify-between gap-1">
+          {/* HEX 값 */}
           {editingHex ? (
-            <>
-              <label htmlFor={`hex-input-${entry.key}`} className="sr-only">HEX 색상값 입력</label>
-              <input
-                id={`hex-input-${entry.key}`}
-                ref={inputRef}
-                value={hexInput}
-                onChange={(e) => setHexInput(e.target.value)}
-                onBlur={handleHexSubmit}
-                onKeyDown={handleHexKeyDown}
-                onClick={(e) => e.stopPropagation()}
-                placeholder="#000000"
-                className="w-24 bg-neutral-800 text-white font-mono text-sm uppercase px-1.5 py-0.5 rounded border border-indigo-500 outline-none"
-                maxLength={7}
-              />
-            </>
+            <input
+              id={`hex-input-${entry.key}`}
+              ref={inputRef}
+              value={hexInput}
+              onChange={(e) => setHexInput(e.target.value)}
+              onBlur={handleHexSubmit}
+              onKeyDown={handleHexKeyDown}
+              onClick={(e) => e.stopPropagation()}
+              placeholder="#000000"
+              className="w-24 bg-[#f3f4f6] text-[#333] font-mono text-[12px] uppercase px-1.5 py-0.5 border border-[#4b6bfb] outline-none"
+              maxLength={7}
+            />
           ) : (
             <button
               type="button"
               onClick={handleHexClick}
               title="HEX 직접 입력"
-              className="font-mono text-sm uppercase text-white hover:text-indigo-300 transition-colors"
+              className="font-medium text-[12px] text-[#666] hover:text-[#333] transition-colors uppercase"
             >
               {localHex}
             </button>
           )}
 
-          {/* 소스 배지 */}
-          <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold tracking-wide ${badge.className}`}>
-            {badge.label}
-          </span>
-
-          {/* 사용 유형 배지 */}
-          <span className="text-[10px] px-1 py-0.5 rounded bg-neutral-800/60 text-neutral-400">
-            {USAGE_LABEL[entry.usageType]}
-          </span>
-
-          {/* 불투명도 */}
-          {entry.opacity !== undefined && entry.opacity < 1 && (
-            <span className="text-[10px] text-neutral-500">
-              {Math.round(entry.opacity * 100)}%
+          {/* 배지 그룹 */}
+          <div className="flex items-center gap-1 shrink-0">
+            {/* 소스 배지 */}
+            <span
+              className="text-[10px] font-medium px-1 py-0 rounded-[3px] border border-[#ccc] text-[#333]"
+              style={{ backgroundColor: badge.bg }}
+            >
+              {badge.label}
             </span>
-          )}
 
-          {/* 사용 횟수 */}
-          <span className="ml-auto text-[10px] text-neutral-600">{entry.count}곳</span>
-        </div>
-
-        {/* 두 번째 줄: 클래스명 / 변수명 태그 */}
-        {metaTags.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-1">
-            {metaTags.map((tag) => (
+            {/* 사용 유형 배지 */}
+            {entry.usageTypes.map((t) => (
               <span
-                key={tag}
-                className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 truncate max-w-[120px]"
-                title={tag}
+                key={t}
+                className="text-[10px] font-medium px-1 py-0 rounded-[3px] bg-[#f3f4f6] border border-[#ccc] text-[#333]"
               >
-                {tag}
+                {USAGE_LABEL[t]}
               </span>
             ))}
+
+            {/* 사용 횟수 */}
+            <span className="text-[10px] font-medium px-1 py-0 rounded-[3px] bg-[#f3f4f6] border border-[#ccc] text-[#333]">
+              {entry.count}
+            </span>
+
+            {/* 리셋 버튼 */}
+            {isModified && (
+              <button
+                type="button"
+                onClick={handleReset}
+                title={`원래 색상으로 되돌리기 (${entry.initialHex})`}
+                className="text-[#aaa] hover:text-[#e74c3c] transition-colors ml-0.5"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <path d="M3 7h10a6 6 0 0 1 0 12H7" />
+                  <path d="M3 7l4-4M3 7l4 4" />
+                </svg>
+              </button>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

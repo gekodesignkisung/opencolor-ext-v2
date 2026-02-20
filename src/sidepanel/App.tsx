@@ -19,11 +19,11 @@ function sendToContent(message: object, timeoutMs = 30000): Promise<any> {
 }
 
 // 그룹 메타데이터
-const GROUP_META: Record<ColorSource, { label: string; description: string; className: string }> = {
-  'css-var':    { label: 'CSS Variables',  description: '--custom-property',   className: 'text-violet-400 border-violet-800' },
-  'tailwind':   { label: 'Tailwind',       description: 'bg-*, text-*, ...',   className: 'text-cyan-400 border-cyan-800' },
-  'inline':     { label: 'Inline Style',   description: 'style="..."',         className: 'text-amber-400 border-amber-800' },
-  'stylesheet': { label: 'Stylesheet',     description: '.class { color: }',   className: 'text-neutral-400 border-neutral-700' },
+const GROUP_META: Record<ColorSource, { label: string }> = {
+  'css-var':    { label: 'CSS Variables' },
+  'tailwind':   { label: 'Tailwind' },
+  'inline':     { label: 'Inline Style' },
+  'stylesheet': { label: 'Stylesheet' },
 };
 
 const GROUP_ORDER: ColorSource[] = ['css-var', 'tailwind', 'inline', 'stylesheet'];
@@ -39,13 +39,26 @@ function groupColors(colors: ColorEntry[]): Map<ColorSource, ColorEntry[]> {
   return groups;
 }
 
-function GroupHeader({ source, count }: { source: ColorSource; count: number }) {
+function CollapsibleGroup({ source, count, children }: { source: ColorSource; count: number; children: React.ReactNode }) {
   const meta = GROUP_META[source];
+  const [collapsed, setCollapsed] = React.useState(false);
   return (
-    <div className={`flex items-center gap-2 px-1 py-1.5 mt-3 mb-1 border-b ${meta.className}`}>
-      <span className={`text-xs font-semibold ${meta.className.split(' ')[0]}`}>{meta.label}</span>
-      <span className="text-[10px] text-neutral-600 font-mono">{meta.description}</span>
-      <span className="ml-auto text-[10px] text-neutral-600">{count}</span>
+    <div className="mb-2">
+      <button
+        type="button"
+        onClick={() => setCollapsed((v) => !v)}
+        className="flex items-center gap-1.5 h-10 w-full text-left select-none"
+      >
+        <svg
+          width="14" height="14" viewBox="0 0 14 14" fill="none"
+          className={`shrink-0 transition-transform duration-150 ${collapsed ? '-rotate-90' : ''}`}
+        >
+          <path d="M3 5L7 9L11 5" stroke="#888" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+        <span className="font-semibold text-[14px] text-[#222]">{meta.label}</span>
+        <span className="text-[13px] text-[#777]">({count})</span>
+      </button>
+      {!collapsed && <div className="flex flex-col gap-2.5">{children}</div>}
     </div>
   );
 }
@@ -70,15 +83,36 @@ const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }>
 const USAGE_PRIORITY: UsageType[] = ['background', 'text', 'border', 'other'];
 
 export default function App() {
-  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey } = useColorStore();
+  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, updateColorHex, setPickedKeys } = useColorStore();
   const [error, setError] = useState<ErrorType>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<ColorSource | ''>('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  // 메시지 핸들러에서 최신 colors에 접근하기 위한 ref
+  // 메시지 핸들러에서 최신 colors/mode에 접근하기 위한 ref
   const colorsRef = useRef<ColorEntry[]>(colors);
+  const modeRef = useRef<typeof mode>(mode);
   useEffect(() => { colorsRef.current = colors; }, [colors]);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
 
-  // selectedKey에서 hex 추출 (하이라이트 및 하단 바 표시용)
-  const selectedHex = selectedKey ? selectedKey.split(':')[0] : null;
+  // selectedKey는 hex 자체 (하이라이트 및 하단 바 표시용)
+  const selectedHex = selectedKey ?? null;
+
+  // 검색 + 카테고리 필터링
+  function filterColors(list: ColorEntry[]): ColorEntry[] {
+    return list.filter((entry) => {
+      if (categoryFilter && (entry.sources[0] ?? 'stylesheet') !== categoryFilter) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        return (
+          entry.hex.toLowerCase().includes(q) ||
+          entry.cssVarNames.some((n) => n.toLowerCase().includes(q)) ||
+          entry.tailwindClasses.some((c) => c.toLowerCase().includes(q)) ||
+          entry.selectorClasses.some((c) => c.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }
 
   const extractColors = useCallback(async () => {
     setLoading(true);
@@ -109,10 +143,22 @@ export default function App() {
     }
   }, [setColors, setLoading, setSelectedKey]);
 
+  // Side Panel이 닫힐 때 background가 pick mode를 해제할 수 있도록 포트 연결 유지
+  // Chrome은 페이지 언로드 시 포트를 자동으로 끊고, background의 onDisconnect가 발화함
+  useEffect(() => {
+    const port = chrome.runtime.connect({ name: 'sidepanel' });
+    return () => port.disconnect();
+  }, []);
+
   useEffect(() => {
     extractColors();
 
     function handleMessage(message: MessageFromContent) {
+      // 페이지 피커에서 색상 최종 확정 → 스토어 동기화
+      if (message.type === 'COLOR_CHANGED') {
+        updateColorHex(message.from, message.to);
+        return;
+      }
       if (message.type !== 'ELEMENT_PICKED') return;
       const current = colorsRef.current;
 
@@ -132,7 +178,7 @@ export default function App() {
         );
         if (matched.length > 0) {
           const sorted = [...matched].sort((a, b) =>
-            USAGE_PRIORITY.indexOf(a.usageType) - USAGE_PRIORITY.indexOf(b.usageType)
+            USAGE_PRIORITY.indexOf(a.usageTypes[0]) - USAGE_PRIORITY.indexOf(b.usageTypes[0])
           );
           setSelectedKey(sorted[0].key);
           return;
@@ -145,7 +191,7 @@ export default function App() {
         const matched = searchIn.filter((c) => c.hex.toLowerCase() === normalizedHex);
         if (matched.length > 0) {
           const sorted = [...matched].sort((a, b) =>
-            USAGE_PRIORITY.indexOf(a.usageType) - USAGE_PRIORITY.indexOf(b.usageType)
+            USAGE_PRIORITY.indexOf(a.usageTypes[0]) - USAGE_PRIORITY.indexOf(b.usageTypes[0])
           );
           setSelectedKey(sorted[0].key);
           return;
@@ -154,16 +200,51 @@ export default function App() {
     }
     chrome.runtime.onMessage.addListener(handleMessage);
     return () => chrome.runtime.onMessage.removeListener(handleMessage);
-  }, [extractColors, setSelectedKey]);
+  }, [extractColors, setSelectedKey, updateColorHex]);
 
-  // selectedKey 변경 시 하이라이트 업데이트
+  // pick 모드: content script가 storage.local에 기록한 전체 hex 목록으로 모든 카드 하이라이트
   useEffect(() => {
-    if (selectedHex) {
-      sendToContent({ type: 'HIGHLIGHT_COLOR', hex: selectedHex });
-    }
-  }, [selectedHex]);
+    function onStorageChanged(
+      changes: { [key: string]: chrome.storage.StorageChange },
+      area: string
+    ) {
+      if (area !== 'local') return;
+      const change = changes.ocPicked;
+      if (!change?.newValue) return;
 
-  // selectedKey 변경 시 해당 카드로 스크롤
+      const { hexList } = change.newValue as { hexList: string[]; ts: number };
+      if (!hexList?.length) return;
+
+      function applyPicked(colors: ColorEntry[]) {
+        const hexSet = new Set(hexList.map((h) => h.toLowerCase()));
+        const matched = colors.filter((c) => hexSet.has(c.hex.toLowerCase()));
+        if (matched.length === 0) return false;
+
+        const sorted = [...matched].sort((a, b) =>
+          USAGE_PRIORITY.indexOf(a.usageTypes[0]) - USAGE_PRIORITY.indexOf(b.usageTypes[0])
+        );
+        setPickedKeys(sorted.map((c) => c.key));
+
+        // 첫 번째 일치 카드로 스크롤
+        const firstKey = sorted[0].key;
+        setTimeout(() => {
+          const card = scrollContainerRef.current?.querySelector(
+            `[data-card-key="${firstKey}"]`
+          ) as HTMLElement | null;
+          card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 50);
+        return true;
+      }
+
+      if (!applyPicked(colorsRef.current)) {
+        extractColors().then(() => applyPicked(colorsRef.current));
+      }
+    }
+    chrome.storage.onChanged.addListener(onStorageChanged);
+    return () => chrome.storage.onChanged.removeListener(onStorageChanged);
+  }, [setPickedKeys, extractColors]);
+
+  // selectedKey 변경 시 해당 카드로 스크롤 (pickedKeys 스크롤과 충돌 방지 위해 pickedKeys에 없는 경우만)
   useEffect(() => {
     if (!selectedKey || !scrollContainerRef.current) return;
     const card = scrollContainerRef.current.querySelector(
@@ -172,9 +253,10 @@ export default function App() {
     card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [selectedKey]);
 
-  // 선택 4초 후 자동 해제 (왼쪽 표시 사라짐)
+  // 선택 4초 후 자동 해제 — pick mode 중에는 비활성화 (직접 다른 요소를 클릭해야 해제)
   useEffect(() => {
     if (!selectedKey) return;
+    if (modeRef.current === 'pick') return;
     const timer = setTimeout(() => {
       setSelectedKey(null);
       sendToContent({ type: 'CLEAR_HIGHLIGHT' });
@@ -182,14 +264,11 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [selectedKey, setSelectedKey]);
 
-  const groups = groupColors(colors);
-  const totalGroups = GROUP_ORDER.filter((s) => (groups.get(s)?.length ?? 0) > 0);
-
   function renderBody() {
     if (isLoading) {
       return (
-        <div className="flex flex-col items-center justify-center h-32 gap-2 text-neutral-500 text-sm">
-          <div className="w-5 h-5 border-2 border-neutral-600 border-t-amber-400 rounded-full animate-spin" />
+        <div className="flex flex-col items-center justify-center h-40 gap-2 text-[#888] text-sm">
+          <div className="w-5 h-5 border-2 border-[#ccc] border-t-[#808085] rounded-full animate-spin" />
           추출 중...
         </div>
       );
@@ -204,14 +283,14 @@ export default function App() {
             <path d="M12 8v4M12 16h.01" />
           </svg>
           <div>
-            <p className="text-sm font-medium text-neutral-300">{title}</p>
-            <p className="text-xs text-neutral-600 mt-1 whitespace-pre-line">{desc}</p>
+            <p className="text-sm font-medium text-[#333]">{title}</p>
+            <p className="text-xs text-[#888] mt-1 whitespace-pre-line">{desc}</p>
           </div>
           {error !== 'unsupported_page' && (
             <button
               type="button"
               onClick={extractColors}
-              className="text-xs px-3 py-1.5 rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-300 transition-colors"
+              className="text-xs px-3 py-1.5 bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] transition-colors hover:bg-gray-50"
             >
               다시 시도
             </button>
@@ -222,61 +301,68 @@ export default function App() {
 
     if (colors.length === 0) {
       return (
-        <div className="flex flex-col items-center justify-center h-32 gap-2 text-neutral-600 text-sm">
+        <div className="flex flex-col items-center justify-center h-40 gap-2 text-[#aaa] text-sm">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <circle cx="12" cy="12" r="10" /><path d="M8 12h8M12 8v8" />
           </svg>
-          상단 추출 버튼을 눌러주세요
+          Scan 버튼을 눌러주세요
         </div>
       );
     }
 
-    return totalGroups.map((source) => {
-      const entries = groups.get(source)!;
+    const filtered = filterColors(colors);
+    const filteredGroups = groupColors(filtered);
+    const visibleGroups = GROUP_ORDER.filter((s) => (filteredGroups.get(s)?.length ?? 0) > 0);
+
+    if (visibleGroups.length === 0) {
       return (
-        <div key={source}>
-          <GroupHeader source={source} count={entries.length} />
-          <div className="space-y-0.5">
-            {entries.map((entry) => (
-              <ColorCard key={entry.key} entry={entry} />
-            ))}
-          </div>
+        <div className="flex items-center justify-center h-32 text-[#aaa] text-sm">
+          검색 결과 없음
         </div>
+      );
+    }
+
+    return visibleGroups.map((source) => {
+      const entries = filteredGroups.get(source)!;
+      return (
+        <CollapsibleGroup key={source} source={source} count={entries.length}>
+          {entries.map((entry) => (
+            <ColorCard key={entry.key} entry={entry} />
+          ))}
+        </CollapsibleGroup>
       );
     });
   }
 
   return (
-    <div className="flex flex-col h-screen bg-neutral-950">
-      {/* 헤더 */}
-      <div className="flex items-center gap-2 px-3 py-3 border-b border-neutral-800">
-        <div className="w-5 h-5 rounded-full bg-gradient-to-br from-amber-400 to-rose-500" />
-        <span className="text-sm font-semibold text-white">OpenColor</span>
-        <span className="ml-auto text-xs text-neutral-500">
-          {colors.length > 0 ? `${colors.length}개 색상` : ''}
-        </span>
-      </div>
-
-      {/* 툴바 */}
-      <Toolbar onExtract={extractColors} />
+    <div className="flex flex-col h-screen bg-[#f2f2f5]">
+      {/* 툴바 (로고 + 버튼 + 검색) */}
+      <Toolbar
+        onExtract={extractColors}
+        onReset={extractColors}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        category={categoryFilter}
+        onCategoryChange={setCategoryFilter}
+      />
 
       {/* 본문 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-2 pb-2">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-3 px-3 pb-3">
         {renderBody()}
       </div>
 
       {/* 선택된 색상 표시 (하단) */}
       {selectedKey && selectedHex && (
-        <div className="flex items-center gap-2 px-3 py-2 border-t border-neutral-800 bg-neutral-900">
+        <div className="flex items-center gap-2 px-3 py-2 border-t border-[#ddd] bg-white">
           <div
-            className="w-4 h-4 rounded border border-neutral-700 cl-color-box"
+            className="w-4 h-4 cl-color-box"
             style={{ '--cl-color': selectedHex } as React.CSSProperties}
           />
-          <span className="font-mono text-xs text-neutral-300 uppercase">{selectedHex}</span>
+          <span className="font-mono text-xs text-[#444] uppercase">{selectedHex}</span>
           <button
             type="button"
             onClick={() => { setSelectedKey(null); sendToContent({ type: 'CLEAR_HIGHLIGHT' }); }}
-            className="ml-auto text-xs text-neutral-600 hover:text-neutral-400"
+            className="ml-auto text-xs text-[#aaa] hover:text-[#555]"
           >
             해제
           </button>

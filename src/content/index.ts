@@ -3,10 +3,53 @@ import type { MessageToContent } from '../shared/messages';
 
 // ─── 색상 파싱 유틸 ───────────────────────────────────────────────────────────
 
-function parseRgb(color: string): [number, number, number, number] | null {
-  const m = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
-  if (!m) return null;
-  return [parseInt(m[1]), parseInt(m[2]), parseInt(m[3]), m[4] !== undefined ? parseFloat(m[4]) : 1];
+/**
+ * rgb()/rgba(), #hex, hsl()/hsla(), modern space-syntax 모두 지원
+ * getComputedStyle 반환값(항상 rgb/rgba)은 물론 스타일시트 선언값(hex/hsl)도 파싱
+ */
+function parseColor(color: string): [number, number, number, number] | null {
+  if (!color || color === 'transparent' || color === 'none') return null;
+
+  // rgb() / rgba() — 쉼표 구분
+  const rgbC = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+  if (rgbC) return [+rgbC[1], +rgbC[2], +rgbC[3], rgbC[4] !== undefined ? +rgbC[4] : 1];
+
+  // rgb() modern space-syntax: rgb(R G B / A)
+  const rgbS = color.match(/rgba?\(\s*(\d+)\s+(\d+)\s+(\d+)(?:\s*\/\s*([\d.]+%?))?\s*\)/);
+  if (rgbS) {
+    const a = rgbS[4]
+      ? rgbS[4].endsWith('%') ? parseFloat(rgbS[4]) / 100 : +rgbS[4]
+      : 1;
+    return [+rgbS[1], +rgbS[2], +rgbS[3], a];
+  }
+
+  // #hex (#rgb, #rgba, #rrggbb, #rrggbbaa)
+  const hexM = color.match(/^#([0-9a-fA-F]+)$/);
+  if (hexM) {
+    const h = hexM[1];
+    if (h.length === 3)
+      return [parseInt(h[0]+h[0],16), parseInt(h[1]+h[1],16), parseInt(h[2]+h[2],16), 1];
+    if (h.length === 4)
+      return [parseInt(h[0]+h[0],16), parseInt(h[1]+h[1],16), parseInt(h[2]+h[2],16), parseInt(h[3]+h[3],16)/255];
+    if (h.length === 6)
+      return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), 1];
+    if (h.length === 8)
+      return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), parseInt(h.slice(6,8),16)/255];
+  }
+
+  // hsl() / hsla()
+  const hslM = color.match(/hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+))?\s*\)/);
+  if (hslM) {
+    const hDeg = +hslM[1], s = +hslM[2] / 100, l = +hslM[3] / 100;
+    const a = hslM[4] !== undefined ? +hslM[4] : 1;
+    const k = (n: number) => (n + hDeg / 30) % 12;
+    const c = s * Math.min(l, 1 - l);
+    const f = (n: number) =>
+      Math.round((l - c * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))) * 255);
+    return [f(0), f(8), f(4), a];
+  }
+
+  return null;
 }
 
 function toHex(r: number, g: number, b: number): string {
@@ -14,49 +57,14 @@ function toHex(r: number, g: number, b: number): string {
 }
 
 function isTransparent(color: string): boolean {
-  if (!color || color === 'transparent') return true;
-  const parsed = parseRgb(color);
+  if (!color || color === 'transparent' || color === 'none') return true;
+  const parsed = parseColor(color);
   return parsed !== null && parsed[3] === 0;
 }
 
-// ─── CSS 변수 맵 사전 구축 ────────────────────────────────────────────────────
-// hex → CSS 변수명[] 매핑을 스타일시트에서 추출
-
-function buildCssVarMap(): Map<string, string[]> {
-  const varMap = new Map<string, string[]>();
-  const rootComputed = getComputedStyle(document.documentElement);
-
-  Array.from(document.styleSheets).forEach((sheet) => {
-    try {
-      Array.from(sheet.cssRules || []).forEach((rule) => {
-        if (!(rule instanceof CSSStyleRule)) return;
-        const style = rule.style;
-        for (let i = 0; i < style.length; i++) {
-          const prop = style[i];
-          if (!prop.startsWith('--')) continue;
-
-          let rawValue = rootComputed.getPropertyValue(prop).trim();
-          if (!rawValue) rawValue = style.getPropertyValue(prop).trim();
-          if (!rawValue) continue;
-
-          const parsed = parseRgb(rawValue);
-          if (!parsed) continue;
-
-          const hex = toHex(parsed[0], parsed[1], parsed[2]);
-          const existing = varMap.get(hex) ?? [];
-          if (!existing.includes(prop)) varMap.set(hex, [...existing, prop]);
-        }
-      });
-    } catch {
-      // cross-origin stylesheet는 접근 불가
-    }
-  });
-
-  return varMap;
-}
-
-// ─── 스타일시트 규칙 맵 구축 ──────────────────────────────────────────────────
-// hex → 해당 색상을 사용하는 CSS 선택자/클래스 목록
+// ─── 스타일시트 맵 (단일 순회 통합) ─────────────────────────────────────────
+// cssVarMap  : hex → CSS 변수명[]  (--custom-property 선언 역매핑)
+// sheetRuleMap: hex → 해당 색상을 사용하는 CSS 선택자/속성 목록
 
 interface SheetRule {
   selector: string;
@@ -65,10 +73,20 @@ interface SheetRule {
   varName?: string;
 }
 
-const COLOR_PROPS_CSS = ['background-color', 'color', 'border-color', 'outline-color'];
+interface SheetMaps {
+  cssVarMap: Map<string, string[]>;
+  sheetRuleMap: Map<string, SheetRule[]>;
+}
 
-function buildSheetRuleMap(): Map<string, SheetRule[]> {
-  const ruleMap = new Map<string, SheetRule[]>();
+const COLOR_PROPS_CSS = [
+  'background-color', 'color', 'border-color', 'outline-color',
+  'fill', 'stroke', 'text-decoration-color',
+];
+
+function buildSheetMaps(): SheetMaps {
+  const cssVarMap    = new Map<string, string[]>();
+  const sheetRuleMap = new Map<string, SheetRule[]>();
+  const rootComputed = getComputedStyle(document.documentElement);
 
   Array.from(document.styleSheets).forEach((sheet) => {
     try {
@@ -76,6 +94,21 @@ function buildSheetRuleMap(): Map<string, SheetRule[]> {
         if (!(rule instanceof CSSStyleRule)) return;
         const style = rule.style;
 
+        // ① CSS 변수 선언 수집 (--xxx: <color>)
+        for (let i = 0; i < style.length; i++) {
+          const p = style[i];
+          if (!p.startsWith('--')) continue;
+          let val = rootComputed.getPropertyValue(p).trim();
+          if (!val) val = style.getPropertyValue(p).trim();
+          if (!val) continue;
+          const parsed = parseColor(val);
+          if (!parsed) continue;
+          const hex = toHex(parsed[0], parsed[1], parsed[2]);
+          const existing = cssVarMap.get(hex) ?? [];
+          if (!existing.includes(p)) cssVarMap.set(hex, [...existing, p]);
+        }
+
+        // ② 색상 속성 규칙 수집
         COLOR_PROPS_CSS.forEach((prop) => {
           const val = style.getPropertyValue(prop).trim();
           if (!val) return;
@@ -84,21 +117,30 @@ function buildSheetRuleMap(): Map<string, SheetRule[]> {
           const varMatch = val.match(/var\((--[^),\s]+)/);
           const varName = varMatch?.[1];
 
-          const parsed = parseRgb(val);
-          if (!parsed) return;
+          // var() 선언은 computedStyle로 값을 알 수 없으므로 규칙만 기록
+          // (실제 hex 값은 요소의 getComputedStyle 시점에 확인)
+          if (usesVar) {
+            // var() 규칙은 hex 없이 selector 매핑 테이블에 따로 보관
+            // → sheetRuleMap에는 hex '' 로 저장 (요소 매칭 시 사용)
+            const key = `var:${rule.selectorText}:${prop}`;
+            sheetRuleMap.set(key, [{ selector: rule.selectorText, prop, usesVar: true, varName }]);
+            return;
+          }
 
+          const parsed = parseColor(val);
+          if (!parsed) return;
           const hex = toHex(parsed[0], parsed[1], parsed[2]);
-          const existing = ruleMap.get(hex) ?? [];
-          existing.push({ selector: rule.selectorText, prop, usesVar, varName });
-          ruleMap.set(hex, existing);
+          const existing = sheetRuleMap.get(hex) ?? [];
+          existing.push({ selector: rule.selectorText, prop, usesVar: false, varName: undefined });
+          sheetRuleMap.set(hex, existing);
         });
       });
     } catch {
-      // cross-origin
+      // cross-origin stylesheet
     }
   });
 
-  return ruleMap;
+  return { cssVarMap, sheetRuleMap };
 }
 
 // ─── Tailwind 클래스 감지 ─────────────────────────────────────────────────────
@@ -110,15 +152,27 @@ const TW_PROP_PREFIXES: Record<string, string[]> = {
   'outline-color': ['outline-', 'ring-'],
 };
 
-const TW_CLASS_PATTERN =
+// 표준 Tailwind 클래스명 패턴 (e.g. bg-blue-500, text-white)
+const TW_CLASS_BASE_PATTERN =
   /^(bg|text|border|border-[trbl]|divide|ring|outline|decoration|placeholder|caret|accent|fill|stroke|from|to|via)-(transparent|black|white|inherit|current|[a-z]+-(?:\d{1,3}|DEFAULT)|[a-z]+)(\/[\d.]+)?$/;
+
+// arbitrary 값 패턴 (e.g. bg-[#fff], text-[rgb(1,2,3)])
+const TW_ARBITRARY_PATTERN =
+  /^(bg|text|border|fill|stroke|decoration|caret|accent|outline|ring|divide|from|to|via)-\[.+\]$(\/[\d.]+)?/;
+
+// variant prefix stripper (e.g. "dark:", "hover:sm:" → base class)
+const TW_VARIANT_RE = /^(?:[\w-]+:)+/;
 
 function findTailwindClass(el: Element, prop: string): string | undefined {
   const prefixes = TW_PROP_PREFIXES[prop];
   if (!prefixes) return undefined;
-  return Array.from(el.classList).find(
-    (cls) => TW_CLASS_PATTERN.test(cls) && prefixes.some((p) => cls.startsWith(p))
-  );
+  return Array.from(el.classList).find((cls) => {
+    const base = cls.replace(TW_VARIANT_RE, ''); // variant 제거
+    return (
+      prefixes.some((p) => base.startsWith(p)) &&
+      (TW_CLASS_BASE_PATTERN.test(base) || TW_ARBITRARY_PATTERN.test(base))
+    );
+  });
 }
 
 function extractClassesFromSelector(selector: string): string[] {
@@ -128,10 +182,13 @@ function extractClassesFromSelector(selector: string): string[] {
 // ─── 메인 색상 추출 ───────────────────────────────────────────────────────────
 
 const COLOR_PROP_DEFS: { prop: string; type: UsageType }[] = [
-  { prop: 'background-color', type: 'background' },
-  { prop: 'color', type: 'text' },
-  { prop: 'border-color', type: 'border' },
-  { prop: 'outline-color', type: 'border' },
+  { prop: 'background-color',    type: 'background' },
+  { prop: 'color',               type: 'text' },
+  { prop: 'border-color',        type: 'border' },
+  { prop: 'outline-color',       type: 'border' },
+  { prop: 'text-decoration-color', type: 'text' },
+  { prop: 'fill',                type: 'other' },   // SVG
+  { prop: 'stroke',              type: 'other' },   // SVG
 ];
 
 // ─── 도큐먼트 유틸 (iframe + Shadow DOM 지원) ────────────────────────────────
@@ -174,93 +231,116 @@ function getAllElements(): HTMLElement[] {
 }
 
 function extractColors(): ColorEntry[] {
-  const cssVarMap = buildCssVarMap();
-  const sheetRuleMap = buildSheetRuleMap();
-  // 키: '${hex}:${usageType}' → 같은 색이라도 용도(BG/TXT/BD)가 다르면 별도 카드
+  const { cssVarMap, sheetRuleMap } = buildSheetMaps();
+  // 키: hex → 동일 색상은 용도(BG/TXT/BD)와 무관하게 하나의 카드로 합침
   const colorMap = new Map<string, ColorEntry>();
+
+  // colorMap 에 항목 생성/누적을 담당하는 헬퍼
+  function addToMap(
+    hex: string, raw: string, type: UsageType, a: number,
+    source: ColorSource, elementId: string,
+    className?: string, cssVarName?: string
+  ) {
+    const mapKey = hex; // 동일 색상은 하나로 합침
+    const usage: ColorUsage = { elementId, usageType: type, source, className, cssVarName };
+    if (colorMap.has(mapKey)) {
+      const entry = colorMap.get(mapKey)!;
+      entry.count++;
+      entry.usages.push(usage);
+      if (!entry.usageTypes.includes(type)) entry.usageTypes.push(type);
+      if (!entry.sources.includes(source)) entry.sources.push(source);
+      if (className && source === 'tailwind' && !entry.tailwindClasses.includes(className))
+        entry.tailwindClasses.push(className);
+      if (className && source === 'stylesheet' && !entry.selectorClasses.includes(className))
+        entry.selectorClasses.push(className);
+      if (cssVarName && !entry.cssVarNames.includes(cssVarName))
+        entry.cssVarNames.push(cssVarName);
+    } else {
+      colorMap.set(mapKey, {
+        key: mapKey, hex, initialHex: hex, original: raw, usageTypes: [type],
+        usages: [usage], count: 1, opacity: a,
+        sources: [source],
+        cssVarNames:     cssVarName  ? [cssVarName]  : [],
+        tailwindClasses: className && source === 'tailwind'    ? [className] : [],
+        selectorClasses: className && source === 'stylesheet'   ? [className] : [],
+      });
+    }
+  }
 
   getAllElements().forEach((htmlEl, idx) => {
     const elementId = `cl-${idx}`;
     htmlEl.dataset.colorlensId = elementId;
 
     const win = htmlEl.ownerDocument.defaultView ?? window;
-    const cs = win.getComputedStyle(htmlEl);
+    const cs  = win.getComputedStyle(htmlEl);
 
     COLOR_PROP_DEFS.forEach(({ prop, type }) => {
       const raw = cs.getPropertyValue(prop).trim();
       if (!raw || isTransparent(raw)) return;
 
-      const parsed = parseRgb(raw);
+      const parsed = parseColor(raw);
       if (!parsed) return;
 
       const [r, g, b, a] = parsed;
       const hex = toHex(r, g, b);
-      const mapKey = `${hex}:${type}`;
 
-      // 소스 감지
+      // ─── 소스 감지 (개선된 우선순위) ────────────────────────────────
       let source: ColorSource = 'stylesheet';
       let className: string | undefined;
       let cssVarName: string | undefined;
 
-      if (htmlEl.style.getPropertyValue(prop).trim()) {
-        // 1순위: 인라인 스타일
-        source = 'inline';
+      const inlineVal = htmlEl.style.getPropertyValue(prop).trim();
+      const twClass   = findTailwindClass(htmlEl, prop);
+
+      if (inlineVal) {
+        // 1순위: 인라인 스타일 — var() 사용 여부 확인
+        const iVarMatch = inlineVal.match(/var\((--[^),\s]+)/);
+        if (iVarMatch) { source = 'css-var'; cssVarName = iVarMatch[1]; }
+        else { source = 'inline'; }
+      } else if (twClass) {
+        // 2순위: Tailwind 클래스 (variant/arbitrary 포함)
+        source = 'tailwind';
+        className = twClass;
       } else {
-        const twClass = findTailwindClass(htmlEl, prop);
-        if (twClass) {
-          // 2순위: Tailwind 클래스
-          source = 'tailwind';
-          className = twClass;
+        // 3순위: 스타일시트 규칙 매칭
+        //   → 규칙에 var()가 있으면 css-var, 없으면 stylesheet
+        const rules = sheetRuleMap.get(hex) ?? [];
+        const matchedRule = rules.find((rule) => {
+          try { return htmlEl.matches(rule.selector); } catch { return false; }
+        });
+        if (matchedRule?.usesVar && matchedRule.varName) {
+          source = 'css-var';
+          cssVarName = matchedRule.varName;
+        } else if (matchedRule) {
+          source = 'stylesheet';
+          const classes = extractClassesFromSelector(matchedRule.selector);
+          className = classes[classes.length - 1];
         } else if (cssVarMap.has(hex)) {
-          // 3순위: CSS 변수
+          // 4순위: hex → CSS 변수명 fallback
           source = 'css-var';
           cssVarName = cssVarMap.get(hex)![0];
-        } else {
-          // 4순위: 일반 stylesheet → 매칭 선택자에서 클래스 추출
-          source = 'stylesheet';
-          const rules = sheetRuleMap.get(hex) ?? [];
-          const matchedRule = rules.find((r) => {
-            try { return htmlEl.matches(r.selector); } catch { return false; }
-          });
-          if (matchedRule) {
-            const classes = extractClassesFromSelector(matchedRule.selector);
-            className = classes[classes.length - 1];
-            if (matchedRule.usesVar && matchedRule.varName) {
-              cssVarName = matchedRule.varName;
-            }
-          }
         }
       }
 
-      const usage: ColorUsage = { elementId, usageType: type, source, className, cssVarName };
-
-      if (colorMap.has(mapKey)) {
-        const entry = colorMap.get(mapKey)!;
-        entry.count++;
-        entry.usages.push(usage);
-        if (!entry.sources.includes(source)) entry.sources.push(source);
-        if (className && source === 'tailwind' && !entry.tailwindClasses.includes(className))
-          entry.tailwindClasses.push(className);
-        if (className && source === 'stylesheet' && !entry.selectorClasses.includes(className))
-          entry.selectorClasses.push(className);
-        if (cssVarName && !entry.cssVarNames.includes(cssVarName))
-          entry.cssVarNames.push(cssVarName);
-      } else {
-        colorMap.set(mapKey, {
-          key: mapKey,
-          hex,
-          original: raw,
-          usageType: type,
-          usages: [usage],
-          count: 1,
-          opacity: a,
-          sources: [source],
-          cssVarNames: cssVarName ? [cssVarName] : [],
-          tailwindClasses: className && source === 'tailwind' ? [className] : [],
-          selectorClasses: className && source === 'stylesheet' ? [className] : [],
-        });
-      }
+      addToMap(hex, raw, type, a, source, elementId, className, cssVarName);
     });
+
+    // ─── 의사요소 (::before / ::after) ─────────────────────────────────
+    for (const pseudo of ['::before', '::after'] as const) {
+      const pcs     = win.getComputedStyle(htmlEl, pseudo);
+      const content = pcs.getPropertyValue('content');
+      // content가 none/normal이면 의사요소가 없는 것으로 간주
+      if (!content || content === 'none' || content === 'normal') continue;
+      const pseudoId = `${elementId}-${pseudo === '::before' ? 'pb' : 'pa'}`;
+      COLOR_PROP_DEFS.forEach(({ prop, type }) => {
+        const raw = pcs.getPropertyValue(prop).trim();
+        if (!raw || isTransparent(raw)) return;
+        const parsed = parseColor(raw);
+        if (!parsed) return;
+        const [r, g, b, a] = parsed;
+        addToMap(toHex(r, g, b), raw, type, a, 'stylesheet', pseudoId);
+      });
+    }
   });
 
   return Array.from(colorMap.values()).sort((a, b) => b.count - a.count);
@@ -288,7 +368,7 @@ function highlightColor(hex: string): void {
       const win = el.ownerDocument.defaultView ?? window;
       const cs = win.getComputedStyle(el);
       const matches = COLOR_PROP_DEFS.some(({ prop }) => {
-        const parsed = parseRgb(cs.getPropertyValue(prop).trim());
+        const parsed = parseColor(cs.getPropertyValue(prop).trim());
         return parsed ? toHex(parsed[0], parsed[1], parsed[2]) === hex : false;
       });
       if (matches) el.classList.add(HIGHLIGHT_CLASS);
@@ -302,6 +382,378 @@ function clearHighlight(): void {
   });
 }
 
+// ─── HSL ↔ HEX 변환 (커스텀 피커용) ─────────────────────────────────────────
+
+function hexToHsl(hex: string): [number, number, number] {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const ll = (max + min) / 2;
+  if (max === min) return [0, 0, Math.round(ll * 100)];
+  const d = max - min;
+  const ss = ll > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let hh = 0;
+  if (max === r) hh = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) hh = (b - r) / d + 2;
+  else hh = (r - g) / d + 4;
+  return [Math.round(hh * 60), Math.round(ss * 100), Math.round(ll * 100)];
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  s /= 100; l /= 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) =>
+    Math.round((l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))) * 255);
+  return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+// ─── 페이지 내 커스텀 컬러피커 (Shadow DOM, opencolor 디자인) ─────────────────
+
+const PAGE_PICKER_ID = 'opencolor-picker-host';
+
+function isPickerTarget(e: Event): boolean {
+  const host = document.getElementById(PAGE_PICKER_ID);
+  if (!host) return false;
+  return e.composedPath().includes(host);
+}
+
+let pickerCancelFn: (() => void) | null = null;
+
+function hidePagePicker(): void {
+  pickerCancelFn = null;
+  document.getElementById(PAGE_PICKER_ID)?.remove();
+}
+
+function showPagePicker(fromHex: string, cx: number, cy: number): void {
+  hidePagePicker();
+  hideHoverMenu();
+  getAllDocuments().forEach((doc) => {
+    doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((el) => el.classList.remove(PICK_HOVER_CLASS));
+  });
+
+  // ── 로컬 HSV 변환 헬퍼 ──────────────────────────────────────────────────
+  function hexToHsv(hex: string): [number, number, number] {
+    const r = parseInt(hex.slice(1,3),16)/255, g = parseInt(hex.slice(3,5),16)/255, b = parseInt(hex.slice(5,7),16)/255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min;
+    let h = 0;
+    if (d !== 0) {
+      if (max===r) h = ((g-b)/d+(g<b?6:0))/6;
+      else if (max===g) h = ((b-r)/d+2)/6;
+      else h = ((r-g)/d+4)/6;
+    }
+    return [Math.round(h*360), max===0?0:Math.round(d/max*100), Math.round(max*100)];
+  }
+  function _hsvToHex(h: number, s: number, v: number): string {
+    h%=360; s/=100; v/=100;
+    const c=v*s, x=c*(1-Math.abs(((h/60)%2)-1)), m=v-c;
+    let r=0,g=0,b=0;
+    if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}
+    return '#'+[r+m,g+m,b+m].map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('');
+  }
+  function _hsvToRgb(h: number, s: number, v: number): [number,number,number] {
+    h%=360; s/=100; v/=100;
+    const c=v*s, x=c*(1-Math.abs(((h/60)%2)-1)), m=v-c;
+    let r=0,g=0,b=0;
+    if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}
+    return [Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];
+  }
+
+  const [initH, initS, initV] = hexToHsv(fromHex);
+  let pH = initH, pS = initS, pV = initV;
+  let colorFmt: 'hex'|'rgb'|'hsv' = 'hex';
+  let currentHex = fromHex;
+  const originalHex = fromHex;
+
+  const PW = 260, PH_EST = 544;
+  const px = Math.max(8, Math.min(cx + 12, window.innerWidth  - PW - 8));
+  const py = Math.max(8, Math.min(cy + 12, window.innerHeight - PH_EST - 8));
+
+  const host = document.createElement('div');
+  host.id = PAGE_PICKER_ID;
+  host.style.cssText = `position:fixed;top:${py}px;left:${px}px;z-index:2147483647;`;
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  shadow.innerHTML = `<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+.p{background:#fff;width:260px;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.35);user-select:none;}
+.hdr{padding:10px 20px;}.hdr-lbl{font:700 15px/1 system-ui,sans-serif;color:#777;}
+.pal{position:relative;width:260px;height:260px;cursor:crosshair;overflow:hidden;}
+.pal-sat{position:absolute;inset:0;}
+.pal-dark{position:absolute;inset:0;background:linear-gradient(to top,#000,transparent);}
+.pal-cur{position:absolute;width:8px;height:8px;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.3);pointer-events:none;transform:translate(-50%,-50%);}
+.sl{position:relative;width:260px;height:24px;cursor:pointer;}
+.sl-t{position:absolute;top:0;width:3px;height:24px;background:#fff;pointer-events:none;transform:translateX(-50%);}
+.prev-row{display:flex;gap:20px;align-items:center;padding:20px;}
+.sw{width:80px;height:80px;flex-shrink:0;}
+.fmt-area{flex:1;display:flex;flex-direction:column;align-items:center;}
+.fmt-sel{position:relative;width:120px;}
+.fmt-btn{background:#fff;border:1px solid #b1b6bf;display:flex;align-items:center;height:30px;padding:0 8px;width:120px;cursor:pointer;font:500 14px/1 system-ui,sans-serif;color:#010814;box-shadow:0 1px 2px rgba(5,32,81,.05);gap:4px;}
+.fmt-btn span{flex:1;}
+.fmt-drop{position:absolute;top:100%;left:0;width:120px;background:#fff;border:1px solid #b1b6bf;border-top:none;box-shadow:0 1px 2px rgba(5,32,81,.05);z-index:99;display:none;}
+.fmt-drop.open{display:block;}
+.fmt-opt{padding:8px;font:500 14px/1 system-ui,sans-serif;color:#010814;cursor:pointer;}
+.fmt-opt:hover{background:#f3f4f6;}
+.val-wrap{background:#e6e7ea;display:flex;align-items:center;width:120px;height:36px;padding:0 4px;margin-top:10px;}
+.val-pfx{font:500 14px/1 system-ui,sans-serif;color:#354259;margin-left:4px;margin-right:-2px;flex-shrink:0;}
+.val-inp{background:transparent;text-align:center;font:500 14px/1 system-ui,sans-serif;color:#354259;border:none;outline:none;width:100%;}
+.btns{display:flex;width:260px;}
+.btn{flex:1;height:50px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+.btn:hover{filter:brightness(.85);}
+.btn-c{background:#777;}.btn-s{background:#999;}
+</style><div class="p">
+<div class="hdr"><span class="hdr-lbl" id="hdrlbl">${fromHex.toUpperCase()}</span></div>
+<div class="pal" id="pal"><div class="pal-sat" id="pal-sat"></div><div class="pal-dark"></div><div class="pal-cur" id="pal-cur"></div></div>
+<div class="sl" id="hue-sl" style="background:linear-gradient(to right,hsl(0,100%,50%) 0%,hsl(60,100%,50%) 16.67%,hsl(120,100%,50%) 33.33%,hsl(180,100%,50%) 50%,hsl(240,100%,50%) 66.67%,hsl(300,100%,50%) 83.33%,hsl(360,100%,50%) 100%)"><div class="sl-t" id="hue-t"></div></div>
+<div class="sl" id="sat-sl"><div class="sl-t" id="sat-t"></div></div>
+<div class="sl" id="val-sl"><div class="sl-t" id="val-t"></div></div>
+<div class="prev-row">
+  <div class="sw" id="sw"></div>
+  <div class="fmt-area">
+    <div class="fmt-sel">
+      <div class="fmt-btn" id="fmt-btn"><span id="fmt-lbl">HEX</span><svg width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1L5 5L9 1" stroke="#888" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="fmt-drop" id="fmt-drop"><div class="fmt-opt" data-fmt="hex">HEX</div><div class="fmt-opt" data-fmt="rgb">RGB</div><div class="fmt-opt" data-fmt="hsv">HSV</div></div>
+    </div>
+    <div class="val-wrap"><span class="val-pfx" id="val-pfx">#</span><input class="val-inp" id="val-inp" type="text" maxlength="9"></div>
+  </div>
+</div>
+<div class="btns">
+  <button class="btn btn-c" id="btn-c"><img src="${chrome.runtime.getURL('icon-picker-cancel.svg')}" width="50" height="50" alt="Cancel"></button>
+  <button class="btn btn-s" id="btn-s"><img src="${chrome.runtime.getURL('icon-picker-ok.svg')}" width="50" height="50" alt="OK"></button>
+</div></div>`;
+
+  document.body.appendChild(host);
+
+  const palEl  = shadow.getElementById('pal')!;
+  const palSat = shadow.getElementById('pal-sat')! as HTMLElement;
+  const palCur = shadow.getElementById('pal-cur')! as HTMLElement;
+  const hueSl  = shadow.getElementById('hue-sl')! as HTMLElement;
+  const hueT   = shadow.getElementById('hue-t')!  as HTMLElement;
+  const satSl  = shadow.getElementById('sat-sl')! as HTMLElement;
+  const satT   = shadow.getElementById('sat-t')!  as HTMLElement;
+  const valSl  = shadow.getElementById('val-sl')! as HTMLElement;
+  const valT   = shadow.getElementById('val-t')!  as HTMLElement;
+  const swEl   = shadow.getElementById('sw')!     as HTMLElement;
+  const fmtBtn = shadow.getElementById('fmt-btn')! as HTMLElement;
+  const fmtLbl = shadow.getElementById('fmt-lbl')! as HTMLElement;
+  const fmtDrop= shadow.getElementById('fmt-drop')! as HTMLElement;
+  const valPfx = shadow.getElementById('val-pfx')! as HTMLElement;
+  const valInp = shadow.getElementById('val-inp')! as HTMLInputElement;
+  const btnC   = shadow.getElementById('btn-c')!  as HTMLButtonElement;
+  const btnS   = shadow.getElementById('btn-s')!  as HTMLButtonElement;
+
+  function syncUI() {
+    const hex = _hsvToHex(pH, pS, pV);
+    if (hex !== currentHex) { replaceColor(currentHex, hex); currentHex = hex; }
+    palSat.style.background = `linear-gradient(to right,hsl(${pH},100%,100%),hsl(${pH},100%,50%))`;
+    palCur.style.left = pS + '%';
+    palCur.style.top  = (100 - pV) + '%';
+    satSl.style.background = `linear-gradient(to right,hsl(${pH},0%,50%),hsl(${pH},100%,50%))`;
+    valSl.style.background = `linear-gradient(to right,hsl(${pH},${pS}%,0%),hsl(${pH},${pS}%,100%))`;
+    hueT.style.left = (pH / 360 * 100) + '%';
+    satT.style.left = pS + '%';
+    valT.style.left = pV + '%';
+    swEl.style.background = hex;
+    swEl.style.border = hex.toLowerCase() === '#ffffff' ? '1px solid #ddd' : 'none';
+    if (colorFmt === 'hex') {
+      valPfx.style.display = '';
+      valInp.value = hex.slice(1).toUpperCase();
+    } else if (colorFmt === 'rgb') {
+      valPfx.style.display = 'none';
+      const [r,g,b] = _hsvToRgb(pH, pS, pV);
+      valInp.value = `R${r} G${g} B${b}`;
+    } else {
+      valPfx.style.display = 'none';
+      valInp.value = `${pH} ${pS} ${pV}`;
+    }
+  }
+  syncUI();
+
+  let drag: 'pal'|'hue'|'sat'|'val'|null = null;
+  function movePal(e: MouseEvent) {
+    const r = palEl.getBoundingClientRect();
+    pS = Math.round(Math.max(0, Math.min((e.clientX - r.left) / r.width,  1)) * 100);
+    pV = Math.round(Math.max(0, Math.min(1 - (e.clientY - r.top) / r.height, 1)) * 100);
+    syncUI();
+  }
+  function moveHue(e: MouseEvent) {
+    const r = hueSl.getBoundingClientRect();
+    pH = Math.min(360, Math.round(Math.max(0, Math.min((e.clientX - r.left) / r.width, 1)) * 360));
+    syncUI();
+  }
+  function moveSat(e: MouseEvent) {
+    const r = satSl.getBoundingClientRect();
+    pS = Math.round(Math.max(0, Math.min((e.clientX - r.left) / r.width, 1)) * 100);
+    syncUI();
+  }
+  function moveVal(e: MouseEvent) {
+    const r = valSl.getBoundingClientRect();
+    pV = Math.round(Math.max(0, Math.min((e.clientX - r.left) / r.width, 1)) * 100);
+    syncUI();
+  }
+
+  palEl.addEventListener('mousedown',  (e: Event) => { drag = 'pal'; movePal(e as MouseEvent); e.stopPropagation(); });
+  hueSl.addEventListener('mousedown',  (e: Event) => { drag = 'hue'; moveHue(e as MouseEvent); e.stopPropagation(); });
+  satSl.addEventListener('mousedown',  (e: Event) => { drag = 'sat'; moveSat(e as MouseEvent); e.stopPropagation(); });
+  valSl.addEventListener('mousedown',  (e: Event) => { drag = 'val'; moveVal(e as MouseEvent); e.stopPropagation(); });
+
+  const onDocMove = (e: Event) => {
+    if (!drag) return;
+    const me = e as MouseEvent;
+    if (drag === 'pal') movePal(me); else if (drag === 'hue') moveHue(me); else if (drag === 'sat') moveSat(me); else moveVal(me);
+  };
+  const onDocUp = () => { drag = null; };
+  document.addEventListener('mousemove', onDocMove);
+  document.addEventListener('mouseup',   onDocUp);
+
+  fmtBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); fmtDrop.classList.toggle('open'); });
+  fmtDrop.addEventListener('click', (e: Event) => {
+    const opt = (e.target as HTMLElement).closest('[data-fmt]') as HTMLElement | null;
+    if (!opt) return;
+    colorFmt = opt.dataset.fmt as 'hex'|'rgb'|'hsv';
+    fmtLbl.textContent = colorFmt.toUpperCase();
+    fmtDrop.classList.remove('open');
+    syncUI();
+  });
+
+  valInp.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      const v = valInp.value.trim();
+      if (colorFmt === 'hex' && /^[0-9a-fA-F]{6}$/.test(v)) {
+        [pH, pS, pV] = hexToHsv('#' + v); syncUI();
+      } else if (colorFmt === 'rgb') {
+        const m = v.match(/^R?\s*(\d{1,3})\s+G?\s*(\d{1,3})\s+B?\s*(\d{1,3})$/i);
+        if (m && +m[1]<=255 && +m[2]<=255 && +m[3]<=255) {
+          [pH, pS, pV] = hexToHsv('#'+[+m[1],+m[2],+m[3]].map(n=>n.toString(16).padStart(2,'0')).join('')); syncUI();
+        }
+      } else if (colorFmt === 'hsv') {
+        const m = v.match(/^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})$/);
+        if (m && +m[1]<=360 && +m[2]<=100 && +m[3]<=100) { pH=+m[1]; pS=+m[2]; pV=+m[3]; syncUI(); }
+      }
+    }
+    e.stopPropagation();
+  });
+  valInp.addEventListener('click', (e: Event) => e.stopPropagation());
+  shadow.addEventListener('click',  (e: Event) => e.stopPropagation());
+
+  function cleanup() {
+    document.removeEventListener('mousemove', onDocMove);
+    document.removeEventListener('mouseup',   onDocUp);
+  }
+  function doApply() {
+    cleanup();
+    chrome.runtime.sendMessage({ type: 'COLOR_CHANGED', from: originalHex, to: currentHex }).catch(() => {});
+    hidePagePicker();
+  }
+  function doCancel() {
+    cleanup();
+    if (currentHex !== originalHex) replaceColor(currentHex, originalHex);
+    hidePagePicker();
+  }
+  pickerCancelFn = doCancel;
+  btnC.addEventListener('click', doCancel);
+  btnS.addEventListener('click', doApply);
+  document.addEventListener('keydown', function onEsc(e: KeyboardEvent) {
+    if (e.key === 'Escape') { document.removeEventListener('keydown', onEsc, true); doCancel(); }
+  }, true);
+}
+
+// ─── 호버 컬러 선택 팝업
+
+const HOVER_MENU_ID = 'opencolor-hover-menu';
+let isMouseOverHoverMenu = false;
+let hoverMenuAnchorEl: HTMLElement | null = null;
+
+function isHoverMenuTarget(e: Event): boolean {
+  const host = document.getElementById(HOVER_MENU_ID);
+  if (!host) return false;
+  return e.composedPath().includes(host);
+}
+
+function hideHoverMenu(): void {
+  document.getElementById(HOVER_MENU_ID)?.remove();
+  isMouseOverHoverMenu = false;
+  hoverMenuAnchorEl = null;
+}
+
+// 클릭 시 커러 선택 메뉴 (커러 2개 이상인 경우)
+function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy: number): void {
+  hideHoverMenu();
+  hoverMenuAnchorEl = el;
+
+  const SWATCH_W = 60;
+  const MENU_W = hexList.length * SWATCH_W + 16;
+  const MENU_H = 80;
+  let x = cx - MENU_W / 2;
+  let y = cy + 16;
+  x = Math.max(8, Math.min(x, window.innerWidth  - MENU_W - 8));
+  if (y + MENU_H > window.innerHeight) y = cy - MENU_H - 8;
+
+  const host = document.createElement('div');
+  host.id = HOVER_MENU_ID;
+  host.style.cssText = `position:fixed;top:${y}px;left:${x}px;z-index:2147483647;pointer-events:auto;`;
+
+  const shadow = host.attachShadow({ mode: 'open' });
+  const USAGE_LABEL: Record<string, string> = {
+    'background-color': 'BG', color: 'TXT',
+    'border-color': 'BD', 'outline-color': 'OL',
+    fill: 'Fill', stroke: 'Stk', 'text-decoration-color': 'Dec',
+  };
+  const win2 = el.ownerDocument.defaultView ?? window;
+  const cs2 = win2.getComputedStyle(el);
+  const hexProps = new Map<string, string[]>();
+  for (const { prop } of COLOR_PROP_DEFS) {
+    const raw = cs2.getPropertyValue(prop).trim();
+    if (!raw || isTransparent(raw)) continue;
+    const parsed = parseColor(raw);
+    if (!parsed) continue;
+    const h = toHex(parsed[0], parsed[1], parsed[2]);
+    if (!hexProps.has(h)) hexProps.set(h, []);
+    const label = USAGE_LABEL[prop] ?? prop;
+    if (!hexProps.get(h)!.includes(label)) hexProps.get(h)!.push(label);
+  }
+
+  const swatches = hexList.map((hex) => {
+    const labels = (hexProps.get(hex) ?? []).join(' ');
+    return `<button class="sw" data-hex="${hex}" title="${hex}">
+      <span class="dot" style="background:${hex}"></span>
+      <span class="lbl">${hex.slice(1).toUpperCase()}</span>
+      ${labels ? `<span class="tag">${labels}</span>` : ''}
+    </button>`;
+  }).join('');
+
+  shadow.innerHTML = `<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+.wrap{background:#fff;border:1px solid #e0e0e0;border-radius:10px;padding:6px;box-shadow:0 8px 32px rgba(0,0,0,.18);}
+.ttl{color:#999;font:9px/1 system-ui,sans-serif;letter-spacing:.5px;text-align:center;padding:2px 0 5px;}
+.menu{display:flex;gap:4px;}
+.sw{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 8px;background:none;border:1px solid transparent;border-radius:7px;cursor:pointer;transition:background .1s,border-color .1s;min-width:52px;}
+.sw:hover{background:#f3f3ff;border-color:#6366f1;}
+.dot{width:28px;height:28px;border-radius:50%;border:1.5px solid rgba(0,0,0,.12);flex-shrink:0;display:block;}
+.lbl{color:#555;font:9px/1 monospace;}
+.tag{color:#6366f1;font:8px/1 system-ui,sans-serif;}
+</style><div class="wrap"><div class="ttl">» 커러 선택</div><div class="menu">${swatches}</div></div>`;
+
+  document.body.appendChild(host);
+
+  host.addEventListener('mouseenter', () => { isMouseOverHoverMenu = true; });
+  host.addEventListener('mouseleave', () => { isMouseOverHoverMenu = false; });
+
+  shadow.addEventListener('click', (e: Event) => {
+    const btn = (e.composedPath() as Element[]).find(
+      (node) => node instanceof HTMLElement && (node as HTMLElement).dataset.hex
+    ) as HTMLElement | undefined;
+    if (!btn) return;
+    const hex = btn.dataset.hex!;
+    e.stopPropagation();
+    hideHoverMenu();
+    const r2 = el.getBoundingClientRect();
+    chrome.storage.local.set({ ocPicked: { hexList: [hex], ts: Date.now() } }).catch(() => {});
+    showPagePicker(hex, r2.left + r2.width / 2, r2.top + r2.height / 2);
+  });
+}
+
 // ─── 요소 선택 모드 ──────────────────────────────────────────────────────────
 
 const PICK_HOVER_CLASS = 'colorlens-pick-hover';
@@ -311,23 +763,52 @@ function injectPickStyleInDoc(doc: Document): void {
   if (doc.getElementById(PICK_STYLE_ID)) return;
   const style = doc.createElement('style');
   style.id = PICK_STYLE_ID;
-  style.textContent = `.${PICK_HOVER_CLASS}{outline:2px dashed #6366f1!important;outline-offset:2px!important;cursor:crosshair!important;}*{user-select:none!important;cursor:crosshair!important;}`;
+  style.textContent = `.${PICK_HOVER_CLASS}{outline:2px dashed #6366f1!important;outline-offset:2px!important;}*{user-select:none!important;cursor:crosshair!important;}`;
   (doc.head ?? doc.documentElement).appendChild(style);
 }
 
 let pickModeActive = false;
+let pendingPickerHexList: string[] = [];
+let pendingPickerEl: HTMLElement | null = null; // 클릭한 요소
+let pendingPickerX = 0;
+let pendingPickerY = 0;
 
 function onPickHover(e: MouseEvent): void {
-  // 이벤트가 발생한 document 안에서만 hover 표시 초기화
-  const doc = (e.target as HTMLElement).ownerDocument;
-  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((el) => el.classList.remove(PICK_HOVER_CLASS));
-  (e.target as HTMLElement).classList.add(PICK_HOVER_CLASS);
+  // 피커 또는 선택 메뉴가 열려 있으면 outline 잠금
+  if (document.getElementById(PAGE_PICKER_ID)) return;
+  if (document.getElementById(HOVER_MENU_ID)) return;
+  const el = e.target as HTMLElement;
+  const doc = el.ownerDocument;
+  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((h) => h.classList.remove(PICK_HOVER_CLASS));
+  el.classList.add(PICK_HOVER_CLASS);
 }
 
-function onPickClick(e: Event): void {
+// pointerdown: 이벤트 차단 + 클릭 요소의 hex/좌표 저장
+function onPickDown(e: Event): void {
+  // 피커 내부 클릭은 통과
+  if (document.getElementById(PAGE_PICKER_ID)) {
+    if (!isPickerTarget(e)) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      pickerCancelFn?.();
+      pendingPickerHexList = [];
+    }
+    return;
+  }
+
+  // 커러 선택 메뉴가 열려 있음
+  if (document.getElementById(HOVER_MENU_ID)) {
+    if (isHoverMenuTarget(e)) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    } else {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      hideHoverMenu();
+      pendingPickerHexList = [];
+    }
+    return;
+  }
+
   const target = e.target;
   if (!(target instanceof HTMLElement)) return;
-  // iframe 요소 자체 클릭 시 무시 (iframe 내부 리스너가 처리)
   if (target.tagName === 'IFRAME') return;
 
   e.preventDefault();
@@ -335,35 +816,73 @@ function onPickClick(e: Event): void {
   e.stopImmediatePropagation();
 
   const el = target;
+  pendingPickerEl = el;
   const win = el.ownerDocument.defaultView ?? window;
-  const elementId = el.dataset.colorlensId ?? '';
+  const pe = e as PointerEvent;
+  pendingPickerX = pe.clientX;
+  pendingPickerY = pe.clientY;
 
-  const propOrder = ['background-color', 'color', 'border-color', 'outline-color'];
+  // 클릭한 요소의 COLOR_PROP_DEFS 전체 속성에서 비투명 색상 수집 (중복 제거)
+  const cs = win.getComputedStyle(el);
   const hexList: string[] = [];
+  for (const { prop } of COLOR_PROP_DEFS) {
+    const raw = cs.getPropertyValue(prop).trim();
+    if (!raw || isTransparent(raw)) continue;
+    const parsed = parseColor(raw);
+    if (!parsed) continue;
+    const h = toHex(parsed[0], parsed[1], parsed[2]);
+    if (!hexList.includes(h)) hexList.push(h);
+  }
 
-  propOrder.forEach((prop) => {
-    const raw = win.getComputedStyle(el).getPropertyValue(prop).trim();
-    if (!raw || isTransparent(raw)) return;
-    const parsed = parseRgb(raw);
-    if (!parsed) return;
-    const hex = toHex(parsed[0], parsed[1], parsed[2]);
-    if (!hexList.includes(hex)) hexList.push(hex);
-  });
+  // 모두 투명이면 부모 background-color fallback
+  if (hexList.length === 0) {
+    let parent = el.parentElement;
+    while (parent) {
+      const raw = win.getComputedStyle(parent).getPropertyValue('background-color').trim();
+      if (!isTransparent(raw)) {
+        const parsed = parseColor(raw);
+        if (parsed) hexList.push(toHex(parsed[0], parsed[1], parsed[2]));
+        break;
+      }
+      parent = parent.parentElement;
+    }
+  }
 
-  const subtreeIds: string[] = [];
-  if (elementId) subtreeIds.push(elementId);
-  el.querySelectorAll<HTMLElement>('[data-colorlens-id]').forEach((child) => {
-    const cid = child.dataset.colorlensId;
-    if (cid) subtreeIds.push(cid);
-  });
+  if (hexList.length === 0) hexList.push('#000000');
+  pendingPickerHexList = hexList;
+}
 
-  if (elementId || hexList.length > 0) {
-    chrome.runtime.sendMessage({ type: 'ELEMENT_PICKED', elementId, hexList, subtreeIds });
+// pointerup: 커러 수에 따라 바로 피커 또는 선택 메뉴 표시
+function onPickUp(e: Event): void {
+  if (isHoverMenuTarget(e)) return;
+  if (pendingPickerHexList.length === 0) return;
+
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+
+  const hexList = pendingPickerHexList;
+  const el     = pendingPickerEl;
+  const cx     = pendingPickerX;
+  const cy     = pendingPickerY;
+  pendingPickerHexList = [];
+  pendingPickerEl = null;
+
+  if (hexList.length === 1) {
+    // 커러 1개: 페이지 내 피커 오픈
+    chrome.storage.local.set({ ocPicked: { hexList, ts: Date.now() } }).catch(() => {});
+    showPagePicker(hexList[0], cx, cy);
+  } else {
+    // 커러 2개 이상: 선택 메뉴 표시
+    showColorSelectMenu(hexList, el!, cx, cy);
   }
 }
 
 // pick mode에서 click/contextmenu 이벤트의 기본 동작(링크 이동 등)을 차단
+// 단, 페이지 피커·호버 메뉴 내부 이벤트는 통과시킴
 function suppressEvent(e: Event): void {
+  if (isPickerTarget(e)) return;
+  if (isHoverMenuTarget(e)) return;
   e.preventDefault();
   e.stopPropagation();
   e.stopImmediatePropagation();
@@ -373,8 +892,10 @@ function setupPickInDoc(doc: Document): void {
   injectPickStyleInDoc(doc);
   const win = doc.defaultView ?? window;
   doc.addEventListener('mouseover', onPickHover);
-  // pointerdown: 요소 선택 로직 실행
-  win.addEventListener('pointerdown', onPickClick, true);
+  // pointerdown: 이벤트 차단 + hex 저장
+  win.addEventListener('pointerdown', onPickDown, true);
+  // pointerup: 새 유저 제스처로 컬러피커 오픈
+  win.addEventListener('pointerup', onPickUp, true);
   // click/contextmenu: 링크 이동, 기본 메뉴 등 모두 차단
   win.addEventListener('click', suppressEvent, true);
   win.addEventListener('contextmenu', suppressEvent, true);
@@ -384,12 +905,16 @@ function setupPickInDoc(doc: Document): void {
 function teardownPickInDoc(doc: Document): void {
   const win = doc.defaultView ?? window;
   doc.removeEventListener('mouseover', onPickHover);
-  win.removeEventListener('pointerdown', onPickClick, true);
+  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((el) => el.classList.remove(PICK_HOVER_CLASS));
+  win.removeEventListener('pointerdown', onPickDown, true);
+  win.removeEventListener('pointerup', onPickUp, true);
   win.removeEventListener('click', suppressEvent, true);
   win.removeEventListener('contextmenu', suppressEvent, true);
-  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((el) => el.classList.remove(PICK_HOVER_CLASS));
   if (doc.body) doc.body.style.cursor = '';
   doc.getElementById(PICK_STYLE_ID)?.remove();
+  pendingPickerHexList = [];
+  hidePagePicker();
+  hideHoverMenu();
 }
 
 let pickModeObserver: MutationObserver | null = null;
@@ -443,7 +968,7 @@ function replaceColor(fromHex: string, toHexVal: string): void {
   getAllElements().forEach((el) => {
     const win = el.ownerDocument.defaultView ?? window;
     COLOR_PROP_DEFS.forEach(({ prop }) => {
-      const parsed = parseRgb(win.getComputedStyle(el).getPropertyValue(prop).trim());
+      const parsed = parseColor(win.getComputedStyle(el).getPropertyValue(prop).trim());
       if (!parsed || toHex(parsed[0], parsed[1], parsed[2]) !== fromHex) return;
       const newColor = parsed[3] < 1 ? `rgba(${r},${g},${b},${parsed[3]})` : `rgb(${r},${g},${b})`;
       el.style.setProperty(prop, newColor, 'important');
@@ -526,6 +1051,25 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
       scrollAndExtract().then((colors) => sendResponse({ colors }));
       break;
     case 'HIGHLIGHT_COLOR': highlightColor(msg.hex); sendResponse({ ok: true }); break;
+    case 'HIGHLIGHT_COLORS': {
+      // pick 모드에서 요소의 모든 hex를 동시에 하이라이트
+      clearHighlight();
+      const hexSet = new Set(msg.hexList.map((h: string) => h.toLowerCase()));
+      getAllDocuments().forEach((doc) => {
+        injectHighlightStyleInDoc(doc);
+        (doc.querySelectorAll('*') as NodeListOf<HTMLElement>).forEach((el) => {
+          const win2 = el.ownerDocument.defaultView ?? window;
+          const cs2  = win2.getComputedStyle(el);
+          const hits = COLOR_PROP_DEFS.some(({ prop }) => {
+            const p = parseColor(cs2.getPropertyValue(prop).trim());
+            return p ? hexSet.has(toHex(p[0], p[1], p[2]).toLowerCase()) : false;
+          });
+          if (hits) el.classList.add(HIGHLIGHT_CLASS);
+        });
+      });
+      sendResponse({ ok: true });
+      break;
+    }
     case 'CLEAR_HIGHLIGHT': clearHighlight(); sendResponse({ ok: true }); break;
     case 'ENABLE_PICK_MODE': enablePickMode(); sendResponse({ ok: true }); break;
     case 'DISABLE_PICK_MODE': disablePickMode(); sendResponse({ ok: true }); break;

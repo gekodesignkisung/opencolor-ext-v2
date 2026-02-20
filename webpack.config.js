@@ -44,6 +44,12 @@ module.exports = {
       patterns: [
         { from: 'manifest.json', to: 'manifest.json' },
         { from: 'public/icons', to: 'icons' },
+        { from: 'public/logo-opencolor.svg',  to: 'logo-opencolor.svg' },
+        { from: 'public/icon-scan.svg',        to: 'icon-scan.svg' },
+        { from: 'public/icon-picker.svg',      to: 'icon-picker.svg' },
+        { from: 'public/icon-picker-ok.svg',    to: 'icon-picker-ok.svg' },
+        { from: 'public/icon-picker-cancel.svg', to: 'icon-picker-cancel.svg' },
+        { from: 'public/Icon-bullet-dn.svg',   to: 'icon-bullet-dn.svg' },
       ],
     }),
   ],

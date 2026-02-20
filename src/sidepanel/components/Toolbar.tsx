@@ -1,11 +1,29 @@
 import React from 'react';
 import { useColorStore } from '../store/colorStore';
+import type { ColorSource } from '../../shared/types';
 
 function sendToContent(message: object) {
   chrome.runtime.sendMessage(message);
 }
 
-export default function Toolbar({ onExtract }: { onExtract: () => void }) {
+const CATEGORIES: { value: ColorSource | ''; label: string }[] = [
+  { value: '',           label: 'Category' },
+  { value: 'css-var',    label: 'CSS Variables' },
+  { value: 'tailwind',   label: 'Tailwind' },
+  { value: 'inline',     label: 'Inline Style' },
+  { value: 'stylesheet', label: 'Stylesheet' },
+];
+
+interface Props {
+  onExtract: () => void;
+  onReset: () => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  category: ColorSource | '';
+  onCategoryChange: (c: ColorSource | '') => void;
+}
+
+export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChange, category, onCategoryChange }: Props) {
   const { mode, setMode } = useColorStore();
   const isPick = mode === 'pick';
 
@@ -22,39 +40,82 @@ export default function Toolbar({ onExtract }: { onExtract: () => void }) {
   }
 
   return (
-    <div className="flex items-center gap-2 px-3 py-2 border-b border-neutral-800">
-      {/* 추출 버튼 */}
-      <button
-        type="button"
-        onClick={onExtract}
-        title="색상 다시 추출"
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white text-xs font-medium transition-colors"
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M23 4v6h-6M1 20v-6h6" />
-          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-        </svg>
-        Scan Colors
-      </button>
+    <div className="bg-[#808085] shrink-0">
+      {/* Row 1: 로고 + 버튼 */}
+      <div className="flex items-center justify-between px-3 pt-3 pb-2">
+        {/* OpenColor 로고 */}
+        <div className="leading-none select-none shrink-0">
+          <img src="logo-opencolor.svg" alt="OpenColor" className="h-8" />
+        </div>
 
-      <div className="w-px h-4 bg-neutral-700" />
+        {/* 버튼 그룹 */}
+        <div className="flex items-center gap-1.5">
+          {/* Scan */}
+          <button
+            type="button"
+            onClick={onExtract}
+            className="flex items-center gap-1 h-8 pl-[6px] pr-[10px] bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] text-[14px] font-medium hover:bg-gray-50 transition-colors"
+          >
+            <img src="icon-scan.svg" alt="" width={24} height={24} />
+            Scan
+          </button>
 
-      {/* 요소 선택 모드 */}
-      <button
-        type="button"
-        onClick={togglePickMode}
-        title="선택 모드: 페이지 요소 클릭 시 해당 색상 표시"
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-          isPick
-            ? 'bg-indigo-500 text-white'
-            : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white'
-        }`}
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M12 2L8 8H4l4 4-2 6 6-4 6 4-2-6 4-4h-4z" />
-        </svg>
-        Select object
-      </button>
+          {/* Picker */}
+          <button
+            type="button"
+            onClick={togglePickMode}
+            className={`flex items-center gap-1 h-8 pl-[6px] pr-[10px] shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[14px] font-medium transition-colors ${
+              isPick ? 'bg-[#4b6bfb] text-white' : 'bg-white text-[#666] hover:bg-gray-50'
+            }`}
+          >
+            <img src="icon-picker.svg" alt="" width={24} height={24} />
+            Picker
+          </button>
+
+          {/* Reset */}
+          <button
+            type="button"
+            onClick={onReset}
+            className="flex items-center h-8 px-[10px] bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] text-[14px] font-medium hover:bg-gray-50 transition-colors"
+          >
+            Reset
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: 검색 + 카테고리 */}
+      <div className="flex items-center gap-1.5 px-3 pb-3">
+        <div className="flex-1 h-8 bg-[#ccccd5] flex items-center pl-2 pr-1 min-w-0">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search"
+            className="w-full bg-transparent text-[#666] text-[12px] font-medium placeholder-[#888] outline-none"
+          />
+          {searchQuery && (
+            <button type="button" onClick={() => onSearchChange('')} className="shrink-0 text-[#999] hover:text-[#555] ml-1">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+            </button>
+          )}
+        </div>
+        <div className="relative shrink-0">
+          <select
+            value={category}
+            onChange={(e) => onCategoryChange(e.target.value as ColorSource | '')}
+            className="appearance-none h-8 w-[132px] bg-[#ccccd5] text-[#222] text-[12px] font-medium pl-2 pr-6 outline-none cursor-pointer"
+          >
+            {CATEGORIES.map((c) => (
+              <option key={c.value} value={c.value}>{c.label}</option>
+            ))}
+          </select>
+          <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2">
+            <img src="icon-bullet-dn.svg" alt="" width={14} height={14} />
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
