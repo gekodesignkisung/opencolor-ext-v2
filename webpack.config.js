@@ -3,8 +3,9 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
-module.exports = {
-  devtool: 'source-map',
+module.exports = (env, argv) => ({
+  // production: separate .map files / development: inline source map (no eval → CSP safe)
+  devtool: argv.mode === 'production' ? 'source-map' : 'inline-source-map',
   entry: {
     background: './src/background/index.ts',
     content: './src/content/index.ts',
@@ -53,4 +54,4 @@ module.exports = {
       ],
     }),
   ],
-};
+});

@@ -1,6 +1,7 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { useColorStore } from './store/colorStore';
 import Toolbar from './components/Toolbar';
+import type { CategoryFilter } from './components/Toolbar';
 import ColorCard from './components/ColorCard';
 import type { ColorEntry, ColorSource, UsageType } from '../shared/types';
 import type { MessageFromContent } from '../shared/messages';
@@ -83,10 +84,10 @@ const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }>
 const USAGE_PRIORITY: UsageType[] = ['background', 'text', 'border', 'other'];
 
 export default function App() {
-  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, updateColorHex, setPickedKeys } = useColorStore();
+  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys } = useColorStore();
   const [error, setError] = useState<ErrorType>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<ColorSource | ''>('');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   // 메시지 핸들러에서 최신 colors/mode에 접근하기 위한 ref
   const colorsRef = useRef<ColorEntry[]>(colors);
@@ -97,9 +98,23 @@ export default function App() {
   // selectedKey는 hex 자체 (하이라이트 및 하단 바 표시용)
   const selectedHex = selectedKey ?? null;
 
+  // Reset: 페이지 새로고침 + store 초기화
+  const handleReset = useCallback(() => {
+    // pick 모드 UI 해제
+    if (modeRef.current === 'pick') {
+      setMode('view');
+    }
+    // store 초기화
+    setColors([]);
+    setSelectedKey(null);
+    // 페이지 새로고침
+    sendToContent({ type: 'RELOAD_TAB' });
+  }, [setMode, setColors, setSelectedKey]);
+
   // 검색 + 카테고리 필터링
   function filterColors(list: ColorEntry[]): ColorEntry[] {
     return list.filter((entry) => {
+      if (categoryFilter === 'modified') return entry.hex !== entry.initialHex;
       if (categoryFilter && (entry.sources[0] ?? 'stylesheet') !== categoryFilter) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
@@ -339,7 +354,7 @@ export default function App() {
       {/* 툴바 (로고 + 버튼 + 검색) */}
       <Toolbar
         onExtract={extractColors}
-        onReset={extractColors}
+        onReset={handleReset}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         category={categoryFilter}
@@ -347,7 +362,7 @@ export default function App() {
       />
 
       {/* 본문 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-3 px-3 pb-3">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-3 px-3 pb-3 bg-white">
         {renderBody()}
       </div>
 

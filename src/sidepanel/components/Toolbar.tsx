@@ -1,13 +1,18 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useColorStore } from '../store/colorStore';
 import type { ColorSource } from '../../shared/types';
 
+export type CategoryFilter = ColorSource | '' | 'modified';
+
 function sendToContent(message: object) {
-  chrome.runtime.sendMessage(message);
+  try {
+    chrome.runtime.sendMessage(message, () => { void chrome.runtime.lastError; });
+  } catch (_) { /* extension context invalidated */ }
 }
 
-const CATEGORIES: { value: ColorSource | ''; label: string }[] = [
-  { value: '',           label: 'Category' },
+const CATEGORIES: { value: CategoryFilter; label: string }[] = [
+  { value: '',           label: 'All Category' },
+  { value: 'modified',   label: 'Modified' },
   { value: 'css-var',    label: 'CSS Variables' },
   { value: 'tailwind',   label: 'Tailwind' },
   { value: 'inline',     label: 'Inline Style' },
@@ -19,13 +24,27 @@ interface Props {
   onReset: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  category: ColorSource | '';
-  onCategoryChange: (c: ColorSource | '') => void;
+  category: CategoryFilter;
+  onCategoryChange: (c: CategoryFilter) => void;
 }
 
 export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChange, category, onCategoryChange }: Props) {
-  const { mode, setMode } = useColorStore();
+  const { mode, setMode, colors } = useColorStore();
   const isPick = mode === 'pick';
+
+  // 실제 스캔된 카드가 있는 카테고리만 표시
+  const availableCategories = CATEGORIES.filter(({ value }) => {
+    if (value === '') return true; // All은 항상 표시
+    if (value === 'modified') return colors.some(c => c.hex !== c.initialHex);
+    return colors.some(c => (c.sources[0] ?? 'stylesheet') === value);
+  });
+
+  // 현재 선택된 카테고리가 목록에서 사라지면 전체보기로 초기화
+  useEffect(() => {
+    if (category !== '' && !availableCategories.some(c => c.value === category)) {
+      onCategoryChange('');
+    }
+  }, [availableCategories, category, onCategoryChange]);
 
   function togglePickMode() {
     if (isPick) {
@@ -54,29 +73,32 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
           <button
             type="button"
             onClick={onExtract}
-            className="flex items-center gap-1 h-8 pl-[6px] pr-[10px] bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] text-[14px] font-medium hover:bg-gray-50 transition-colors"
+            className="flex items-center h-[30px] pl-1.5 pr-2.5 gap-0 rounded-full text-white text-[14px] font-regular hover:bg-white/10 transition-colors"
           >
             <img src="icon-scan.svg" alt="" width={24} height={24} />
             Scan
           </button>
 
-          {/* Picker */}
+          {/* Select / Picker */}
           <button
             type="button"
             onClick={togglePickMode}
-            className={`flex items-center gap-1 h-8 pl-[6px] pr-[10px] shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[14px] font-medium transition-colors ${
-              isPick ? 'bg-[#4b6bfb] text-white' : 'bg-white text-[#666] hover:bg-gray-50'
+            className={`flex items-center h-[30px] pl-1.5 pr-2.5 gap-0 rounded-full text-[14px] font-regular transition-colors ${
+              isPick
+                ? 'text-white shadow-[inset_0_0_0_1.5px_white]'
+                : 'text-white hover:bg-white/10'
             }`}
           >
             <img src="icon-picker.svg" alt="" width={24} height={24} />
-            Picker
+            Select
           </button>
 
           {/* Reset */}
           <button
             type="button"
             onClick={onReset}
-            className="flex items-center h-8 px-[10px] bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] text-[14px] font-medium hover:bg-gray-50 transition-colors"
+            title="웹페이지 리셋"
+            className="flex items-center h-[30px] px-2.5 rounded-full text-white text-[14px] font-regular hover:bg-white/10 transition-colors"
           >
             Reset
           </button>
@@ -85,7 +107,7 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
 
       {/* Row 2: 검색 + 카테고리 */}
       <div className="flex items-center gap-1.5 px-3 pb-3">
-        <div className="flex-1 h-8 bg-[#ccccd5] flex items-center pl-2 pr-1 min-w-0">
+        <div className="flex-1 h-8 bg-[#ddd] flex items-center pl-2 pr-1 min-w-0 rounded-[4px]">
           <input
             type="text"
             value={searchQuery}
@@ -104,10 +126,10 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
         <div className="relative shrink-0">
           <select
             value={category}
-            onChange={(e) => onCategoryChange(e.target.value as ColorSource | '')}
-            className="appearance-none h-8 w-[132px] bg-[#ccccd5] text-[#222] text-[12px] font-medium pl-2 pr-6 outline-none cursor-pointer"
+            onChange={(e) => onCategoryChange(e.target.value as CategoryFilter)}
+            className="appearance-none h-8 w-[132px] bg-[#ddd] text-[#222] text-[12px] font-medium pl-2 pr-6 outline-none cursor-pointer rounded-[4px] border-0"
           >
-            {CATEGORIES.map((c) => (
+            {availableCategories.map((c) => (
               <option key={c.value} value={c.value}>{c.label}</option>
             ))}
           </select>

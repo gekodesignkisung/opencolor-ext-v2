@@ -64,6 +64,13 @@ chrome.runtime.onMessage.addListener(
         return;
       }
 
+      // 탭 새로고침 요청은 content script 전달 없이 바로 처리
+      if ((message as any).type === 'RELOAD_TAB') {
+        chrome.tabs.reload(tab.id);
+        sendResponse({ ok: true });
+        return;
+      }
+
       // 마지막으로 서비스한 탭 ID 저장 (side panel 닫힘 감지 시 pick mode 해제용)
       chrome.storage.session.set({ ocLastTabId: tab.id }).catch(() => {});
 

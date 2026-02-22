@@ -1,6 +1,14 @@
 import type { ColorEntry, ColorUsage, ColorSource, UsageType } from '../shared/types';
 import type { MessageToContent } from '../shared/messages';
 
+// chrome.runtime.getURL은 컨텍스트 무효화 전에 미리 캐시
+let ICON_CANCEL_URL = '';
+let ICON_OK_URL = '';
+try {
+  ICON_CANCEL_URL = chrome.runtime.getURL('icon-picker-cancel.svg');
+  ICON_OK_URL     = chrome.runtime.getURL('icon-picker-ok.svg');
+} catch (_) { /* extension context invalidated */ }
+
 // ─── 색상 파싱 유틸 ───────────────────────────────────────────────────────────
 
 /**
@@ -412,6 +420,7 @@ function hslToHex(h: number, s: number, l: number): string {
 // ─── 페이지 내 커스텀 컬러피커 (Shadow DOM, opencolor 디자인) ─────────────────
 
 const PAGE_PICKER_ID = 'opencolor-picker-host';
+const PAGE_PICKER_OVERLAY_ID = 'opencolor-picker-overlay';
 
 function isPickerTarget(e: Event): boolean {
   const host = document.getElementById(PAGE_PICKER_ID);
@@ -424,11 +433,20 @@ let pickerCancelFn: (() => void) | null = null;
 function hidePagePicker(): void {
   pickerCancelFn = null;
   document.getElementById(PAGE_PICKER_ID)?.remove();
+  document.getElementById(PAGE_PICKER_OVERLAY_ID)?.remove();
 }
 
 function showPagePicker(fromHex: string, cx: number, cy: number): void {
   hidePagePicker();
   hideHoverMenu();
+
+  // 배경 오버레이
+  const overlay = document.createElement('div');
+  overlay.id = PAGE_PICKER_OVERLAY_ID;
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.3);z-index:2147483646;pointer-events:auto;';
+  overlay.addEventListener('click', () => hidePagePicker());
+  document.body.appendChild(overlay);
+
   getAllDocuments().forEach((doc) => {
     doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((el) => el.classList.remove(PICK_HOVER_CLASS));
   });
@@ -478,7 +496,6 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
   shadow.innerHTML = `<style>
 *{box-sizing:border-box;margin:0;padding:0;}
 .p{background:#fff;width:260px;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.35);user-select:none;}
-.hdr{padding:10px 20px;}.hdr-lbl{font:700 15px/1 system-ui,sans-serif;color:#777;}
 .pal{position:relative;width:260px;height:260px;cursor:crosshair;overflow:hidden;}
 .pal-sat{position:absolute;inset:0;}
 .pal-dark{position:absolute;inset:0;background:linear-gradient(to top,#000,transparent);}
@@ -495,15 +512,15 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
 .fmt-drop.open{display:block;}
 .fmt-opt{padding:8px;font:500 14px/1 system-ui,sans-serif;color:#010814;cursor:pointer;}
 .fmt-opt:hover{background:#f3f4f6;}
-.val-wrap{background:#e6e7ea;display:flex;align-items:center;width:120px;height:36px;padding:0 4px;margin-top:10px;}
+.val-wrap{background:#e6e7ea;display:flex;align-items:center;width:120px;height:32px;padding:0 4px;margin-top:10px;}
 .val-pfx{font:500 14px/1 system-ui,sans-serif;color:#354259;margin-left:4px;margin-right:-2px;flex-shrink:0;}
 .val-inp{background:transparent;text-align:center;font:500 14px/1 system-ui,sans-serif;color:#354259;border:none;outline:none;width:100%;}
 .btns{display:flex;width:260px;}
 .btn{flex:1;height:50px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;}
-.btn:hover{filter:brightness(.85);}
+.btn img{transition:transform .15s ease;}
+.btn:hover img{transform:scale(1.15);}
 .btn-c{background:#777;}.btn-s{background:#999;}
 </style><div class="p">
-<div class="hdr"><span class="hdr-lbl" id="hdrlbl">${fromHex.toUpperCase()}</span></div>
 <div class="pal" id="pal"><div class="pal-sat" id="pal-sat"></div><div class="pal-dark"></div><div class="pal-cur" id="pal-cur"></div></div>
 <div class="sl" id="hue-sl" style="background:linear-gradient(to right,hsl(0,100%,50%) 0%,hsl(60,100%,50%) 16.67%,hsl(120,100%,50%) 33.33%,hsl(180,100%,50%) 50%,hsl(240,100%,50%) 66.67%,hsl(300,100%,50%) 83.33%,hsl(360,100%,50%) 100%)"><div class="sl-t" id="hue-t"></div></div>
 <div class="sl" id="sat-sl"><div class="sl-t" id="sat-t"></div></div>
@@ -519,8 +536,8 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
   </div>
 </div>
 <div class="btns">
-  <button class="btn btn-c" id="btn-c"><img src="${chrome.runtime.getURL('icon-picker-cancel.svg')}" width="50" height="50" alt="Cancel"></button>
-  <button class="btn btn-s" id="btn-s"><img src="${chrome.runtime.getURL('icon-picker-ok.svg')}" width="50" height="50" alt="OK"></button>
+  <button class="btn btn-c" id="btn-c"><img src="${ICON_CANCEL_URL}" width="40" height="40" alt="Cancel"></button>
+  <button class="btn btn-s" id="btn-s"><img src="${ICON_OK_URL}" width="40" height="40" alt="OK"></button>
 </div></div>`;
 
   document.body.appendChild(host);
@@ -643,7 +660,9 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
   }
   function doApply() {
     cleanup();
-    chrome.runtime.sendMessage({ type: 'COLOR_CHANGED', from: originalHex, to: currentHex }).catch(() => {});
+    try {
+      chrome.runtime.sendMessage({ type: 'COLOR_CHANGED', from: originalHex, to: currentHex }, () => { void chrome.runtime.lastError; });
+    } catch (_) { /* extension context invalidated */ }
     hidePagePicker();
   }
   function doCancel() {
@@ -662,6 +681,7 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
 // ─── 호버 컬러 선택 팝업
 
 const HOVER_MENU_ID = 'opencolor-hover-menu';
+const HOVER_OVERLAY_ID = 'opencolor-hover-overlay';
 let isMouseOverHoverMenu = false;
 let hoverMenuAnchorEl: HTMLElement | null = null;
 
@@ -673,22 +693,38 @@ function isHoverMenuTarget(e: Event): boolean {
 
 function hideHoverMenu(): void {
   document.getElementById(HOVER_MENU_ID)?.remove();
+  document.getElementById(HOVER_OVERLAY_ID)?.remove();
   isMouseOverHoverMenu = false;
   hoverMenuAnchorEl = null;
 }
 
 // 클릭 시 커러 선택 메뉴 (커러 2개 이상인 경우)
+function isLightColor(hex: string): boolean {
+  const c = hex.replace('#', '');
+  if (c.length < 6) return false;
+  const r = parseInt(c.slice(0, 2), 16);
+  const g = parseInt(c.slice(2, 4), 16);
+  const b = parseInt(c.slice(4, 6), 16);
+  return r >= 243 && g >= 243 && b >= 243;
+}
+
 function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy: number): void {
   hideHoverMenu();
   hoverMenuAnchorEl = el;
 
-  const SWATCH_W = 60;
-  const MENU_W = hexList.length * SWATCH_W + 16;
-  const MENU_H = 80;
+  const ITEM_H = 40;
+  const MENU_W = 176;
+  const MENU_H = hexList.length * ITEM_H;
   let x = cx - MENU_W / 2;
   let y = cy + 16;
   x = Math.max(8, Math.min(x, window.innerWidth  - MENU_W - 8));
   if (y + MENU_H > window.innerHeight) y = cy - MENU_H - 8;
+
+  const overlay = document.createElement('div');
+  overlay.id = HOVER_OVERLAY_ID;
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.3);z-index:2147483646;pointer-events:auto;';
+  overlay.addEventListener('click', () => hideHoverMenu());
+  document.body.appendChild(overlay);
 
   const host = document.createElement('div');
   host.id = HOVER_MENU_ID;
@@ -714,26 +750,28 @@ function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy:
     if (!hexProps.get(h)!.includes(label)) hexProps.get(h)!.push(label);
   }
 
-  const swatches = hexList.map((hex) => {
-    const labels = (hexProps.get(hex) ?? []).join(' ');
-    return `<button class="sw" data-hex="${hex}" title="${hex}">
-      <span class="dot" style="background:${hex}"></span>
-      <span class="lbl">${hex.slice(1).toUpperCase()}</span>
-      ${labels ? `<span class="tag">${labels}</span>` : ''}
+  const swatches = hexList.map((hex, i) => {
+    const labels = (hexProps.get(hex) ?? []).join(' · ');
+    const isLast = i === hexList.length - 1;
+    return `<button class="sw${isLast ? ' last' : ''}" data-hex="${hex}" title="${hex}">
+      <span class="dot" style="background:${hex}${isLightColor(hex) ? ';box-shadow:inset 0 0 0 1px #dddddd' : ''}"></span>
+      <span class="info">
+        <span class="title">${labels || hex.slice(1).toUpperCase()}</span>
+        <span class="hexval">${hex.toUpperCase()}</span>
+      </span>
     </button>`;
   }).join('');
 
   shadow.innerHTML = `<style>
 *{box-sizing:border-box;margin:0;padding:0;}
-.wrap{background:#fff;border:1px solid #e0e0e0;border-radius:10px;padding:6px;box-shadow:0 8px 32px rgba(0,0,0,.18);}
-.ttl{color:#999;font:9px/1 system-ui,sans-serif;letter-spacing:.5px;text-align:center;padding:2px 0 5px;}
-.menu{display:flex;gap:4px;}
-.sw{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 8px;background:none;border:1px solid transparent;border-radius:7px;cursor:pointer;transition:background .1s,border-color .1s;min-width:52px;}
-.sw:hover{background:#f3f3ff;border-color:#6366f1;}
-.dot{width:28px;height:28px;border-radius:50%;border:1.5px solid rgba(0,0,0,.12);flex-shrink:0;display:block;}
-.lbl{color:#555;font:9px/1 monospace;}
-.tag{color:#6366f1;font:8px/1 system-ui,sans-serif;}
-</style><div class="wrap"><div class="ttl">» 커러 선택</div><div class="menu">${swatches}</div></div>`;
+.wrap{background:#fff;border-radius:0;overflow:hidden;box-shadow:0 10px 20px rgba(0,0,0,.1);padding:10px 0;}
+.sw{display:flex;align-items:center;gap:10px;padding:0 15px;height:${ITEM_H}px;width:100%;background:none;border:none;cursor:pointer;transition:background .1s;text-align:left;}
+.sw:hover{background:#f5f5ff;}
+.dot{width:30px;height:30px;border-radius:50%;flex-shrink:0;display:block;}
+.info{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.title{color:#333;font:600 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hexval{color:#666;font:500 9px/1 monospace;}
+</style><div class="wrap">${swatches}</div>`;
 
   document.body.appendChild(host);
 
@@ -748,8 +786,8 @@ function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy:
     const hex = btn.dataset.hex!;
     e.stopPropagation();
     hideHoverMenu();
+    try { chrome.storage.local.set({ ocPicked: { hexList: [hex], ts: Date.now() } }); } catch (_) {}
     const r2 = el.getBoundingClientRect();
-    chrome.storage.local.set({ ocPicked: { hexList: [hex], ts: Date.now() } }).catch(() => {});
     showPagePicker(hex, r2.left + r2.width / 2, r2.top + r2.height / 2);
   });
 }
@@ -772,6 +810,7 @@ let pendingPickerHexList: string[] = [];
 let pendingPickerEl: HTMLElement | null = null; // 클릭한 요소
 let pendingPickerX = 0;
 let pendingPickerY = 0;
+
 
 function onPickHover(e: MouseEvent): void {
   // 피커 또는 선택 메뉴가 열려 있으면 outline 잠금
@@ -823,6 +862,8 @@ function onPickDown(e: Event): void {
   pendingPickerY = pe.clientY;
 
   // 클릭한 요소의 COLOR_PROP_DEFS 전체 속성에서 비투명 색상 수집 (중복 제거)
+  // 호버 점선 outline 제거 후 스타일 수집 (hover outline 색상 제외)
+  el.classList.remove(PICK_HOVER_CLASS);
   const cs = win.getComputedStyle(el);
   const hexList: string[] = [];
   for (const { prop } of COLOR_PROP_DEFS) {
@@ -852,7 +893,7 @@ function onPickDown(e: Event): void {
   pendingPickerHexList = hexList;
 }
 
-// pointerup: 커러 수에 따라 바로 피커 또는 선택 메뉴 표시
+// pointerup: 요소 선택 → inset 테두리 표시 + 사이드패널 카드 하이라이트
 function onPickUp(e: Event): void {
   if (isHoverMenuTarget(e)) return;
   if (pendingPickerHexList.length === 0) return;
@@ -862,19 +903,25 @@ function onPickUp(e: Event): void {
   e.stopImmediatePropagation();
 
   const hexList = pendingPickerHexList;
-  const el     = pendingPickerEl;
-  const cx     = pendingPickerX;
-  const cy     = pendingPickerY;
+  const el      = pendingPickerEl;
+  const cx      = pendingPickerX;
+  const cy      = pendingPickerY;
   pendingPickerHexList = [];
   pendingPickerEl = null;
 
+  // 사이드패널 카드 하이라이트
+  try { chrome.storage.local.set({ ocPicked: { hexList, ts: Date.now() } }); } catch (_) {}
+
+  // 컬러 피커 오픈 (1개일 때 직접, 2개 이상은 선택 메뉴 → 피커 순서)
   if (hexList.length === 1) {
-    // 커러 1개: 페이지 내 피커 오픈
-    chrome.storage.local.set({ ocPicked: { hexList, ts: Date.now() } }).catch(() => {});
-    showPagePicker(hexList[0], cx, cy);
-  } else {
-    // 커러 2개 이상: 선택 메뉴 표시
-    showColorSelectMenu(hexList, el!, cx, cy);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      showPagePicker(hexList[0], r.left + r.width / 2, r.top + r.height / 2);
+    } else {
+      showPagePicker(hexList[0], cx, cy);
+    }
+  } else if (el) {
+    showColorSelectMenu(hexList, el, cx, cy);
   }
 }
 
@@ -960,20 +1007,54 @@ function disablePickMode(): void {
 
 // ─── 색상 교체 ───────────────────────────────────────────────────────────────
 
+// 원본 인라인 스타일 추적: 처음 override 하기 전 값을 저장
+const originalStyleMap = new Map<HTMLElement, Map<string, string | null>>();
+
+function saveOriginalStyle(el: HTMLElement, prop: string): void {
+  if (!originalStyleMap.has(el)) originalStyleMap.set(el, new Map());
+  const propMap = originalStyleMap.get(el)!;
+  if (!propMap.has(prop)) {
+    // override 전 원본 인라인 값 저장 (없으면 null)
+    propMap.set(prop, el.style.getPropertyValue(prop) || null);
+  }
+}
+
 function replaceColor(fromHex: string, toHexVal: string): void {
   const r = parseInt(toHexVal.slice(1, 3), 16);
   const g = parseInt(toHexVal.slice(3, 5), 16);
   const b = parseInt(toHexVal.slice(5, 7), 16);
-  // iframe 포함 모든 요소에서 색상 교체
+  // 피커/호버메뉴 Shadow DOM 내부 요소는 제외
+  const pickerHost  = document.getElementById(PAGE_PICKER_ID);
+  const menuHost    = document.getElementById(HOVER_MENU_ID);
+  const excludedRoots = new Set<ShadowRoot>();
+  if (pickerHost?.shadowRoot) excludedRoots.add(pickerHost.shadowRoot);
+  if (menuHost?.shadowRoot)   excludedRoots.add(menuHost.shadowRoot);
+
   getAllElements().forEach((el) => {
+    const root = el.getRootNode();
+    if (excludedRoots.has(root as ShadowRoot)) return; // 피커 UI 내부 스킵
     const win = el.ownerDocument.defaultView ?? window;
     COLOR_PROP_DEFS.forEach(({ prop }) => {
       const parsed = parseColor(win.getComputedStyle(el).getPropertyValue(prop).trim());
       if (!parsed || toHex(parsed[0], parsed[1], parsed[2]) !== fromHex) return;
+      saveOriginalStyle(el, prop);
       const newColor = parsed[3] < 1 ? `rgba(${r},${g},${b},${parsed[3]})` : `rgb(${r},${g},${b})`;
       el.style.setProperty(prop, newColor, 'important');
     });
   });
+}
+
+function resetAllColors(): void {
+  originalStyleMap.forEach((propMap, el) => {
+    propMap.forEach((originalValue, prop) => {
+      if (originalValue === null || originalValue === '') {
+        el.style.removeProperty(prop);
+      } else {
+        el.style.setProperty(prop, originalValue);
+      }
+    });
+  });
+  originalStyleMap.clear();
 }
 
 // ─── 스크롤 후 색상 추출 (lazy-loading SPA 대응) ─────────────────────────────
@@ -1038,7 +1119,9 @@ async function scrollAndExtract(): Promise<ColorEntry[]> {
 
 // ─── 메시지 리스너 ───────────────────────────────────────────────────────────
 
+try {
 chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
+  try {
   // Background의 ping 응답 (content script 존재 확인용)
   if (message.type === 'PING') {
     sendResponse({ ok: true });
@@ -1074,6 +1157,9 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
     case 'ENABLE_PICK_MODE': enablePickMode(); sendResponse({ ok: true }); break;
     case 'DISABLE_PICK_MODE': disablePickMode(); sendResponse({ ok: true }); break;
     case 'REPLACE_COLOR': replaceColor(msg.from, msg.to); sendResponse({ ok: true }); break;
+    case 'RESET_ALL': resetAllColors(); sendResponse({ ok: true }); break;
   }
   return true;
+  } catch (_) { return false; /* extension context invalidated */ }
 });
+} catch (_) { /* addListener failed — extension context invalidated */ }

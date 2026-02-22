@@ -17,6 +17,7 @@ interface ColorState {
   setMode: (mode: Mode) => void;
   setLoading: (loading: boolean) => void;
   updateColorHex: (oldHex: string, newHex: string) => void;
+  resetAllToInitial: () => void;
 }
 
 export const useColorStore = create<ColorState>((set) => ({
@@ -41,6 +42,14 @@ export const useColorStore = create<ColorState>((set) => ({
     pickedKeys: mode === 'view' ? [] : state.pickedKeys, // view로 돌아올 때만 초기화
   })),
   setLoading: (loading) => set({ isLoading: loading }),
+  resetAllToInitial: () => {
+    set((state) => ({
+      colors: state.colors.map((c) =>
+        c.hex !== c.initialHex ? { ...c, hex: c.initialHex!, key: c.initialHex! } : c
+      ),
+      selectedKey: null,
+    }));
+  },
   updateColorHex: (oldHex, newHex) =>
     set((state) => {
       const mapped = state.colors.map((c) =>

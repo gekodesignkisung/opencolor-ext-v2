@@ -8,7 +8,9 @@ export type MessageToContent =
   | { type: 'CLEAR_HIGHLIGHT' }
   | { type: 'ENABLE_PICK_MODE' }
   | { type: 'DISABLE_PICK_MODE' }
-  | { type: 'REPLACE_COLOR'; from: string; to: string };
+  | { type: 'REPLACE_COLOR'; from: string; to: string }
+  | { type: 'RESET_ALL' }
+  | { type: 'RELOAD_TAB' };
 
 // Content Script → Side Panel (via background)
 export type MessageFromContent =
