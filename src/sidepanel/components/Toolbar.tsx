@@ -22,14 +22,16 @@ const CATEGORIES: { value: CategoryFilter; label: string }[] = [
 interface Props {
   onExtract: () => void;
   onReset: () => void;
+  onPickActivate?: () => void;
+  onDarkModeToggle?: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   category: CategoryFilter;
   onCategoryChange: (c: CategoryFilter) => void;
 }
 
-export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChange, category, onCategoryChange }: Props) {
-  const { mode, setMode, colors } = useColorStore();
+export default function Toolbar({ onExtract, onReset, onPickActivate, onDarkModeToggle, searchQuery, onSearchChange, category, onCategoryChange }: Props) {
+  const { mode, setMode, colors, isDarkMode } = useColorStore();
   const isPick = mode === 'pick';
 
   // 실제 스캔된 카드가 있는 카테고리만 표시
@@ -55,6 +57,7 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
       setMode('pick');
       sendToContent({ type: 'ENABLE_PICK_MODE' });
       sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+      onPickActivate?.();
     }
   }
 
@@ -73,6 +76,7 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
           <button
             type="button"
             onClick={onExtract}
+            title="이 페이지의 컬러정보들을 추출합니다"
             className="flex items-center h-[30px] pl-1.5 pr-2.5 gap-0 rounded-full text-white text-[14px] font-regular hover:bg-white/10 transition-colors"
           >
             <img src="icon-scan.svg" alt="" width={24} height={24} />
@@ -83,6 +87,7 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
           <button
             type="button"
             onClick={togglePickMode}
+            title="페이지에서 직접 선택/수정하기"
             className={`flex items-center h-[30px] pl-1.5 pr-2.5 gap-0 rounded-full text-[14px] font-regular transition-colors ${
               isPick
                 ? 'text-white shadow-[inset_0_0_0_1.5px_white]'
@@ -97,10 +102,41 @@ export default function Toolbar({ onExtract, onReset, searchQuery, onSearchChang
           <button
             type="button"
             onClick={onReset}
-            title="웹페이지 리셋"
+            title="페이지 초기화"
             className="flex items-center h-[30px] px-2.5 rounded-full text-white text-[14px] font-regular hover:bg-white/10 transition-colors"
           >
             Reset
+          </button>
+
+          {/* Dark Mode */}
+          <button
+            type="button"
+            onClick={onDarkModeToggle}
+            title={isDarkMode ? '라이트 모드로 되돌리기' : '다크모드 컬러로 변환'}
+            className={`flex items-center h-[30px] pl-1.5 pr-2.5 gap-0.5 rounded-full text-[14px] font-regular transition-colors ${
+              isDarkMode
+                ? 'text-white shadow-[inset_0_0_0_1.5px_white]'
+                : 'text-white hover:bg-white/10'
+            }`}
+          >
+            {isDarkMode ? (
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="10" cy="10" r="3.5" stroke="currentColor" strokeWidth="1.5"/>
+                <line x1="10" y1="1.5" x2="10" y2="3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="10" y1="16.5" x2="10" y2="18.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="1.5" y1="10" x2="3.5" y2="10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="16.5" y1="10" x2="18.5" y2="10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="14.36" y1="14.36" x2="15.78" y2="15.78" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="14.36" y1="5.64" x2="15.78" y2="4.22" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="4.22" y1="15.78" x2="5.64" y2="14.36" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+            ) : (
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M16.5 11.5A7 7 0 0 1 8.5 3.5a7 7 0 1 0 8 8z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            )}
+            Dark
           </button>
         </div>
       </div>

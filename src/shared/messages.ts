@@ -9,6 +9,7 @@ export type MessageToContent =
   | { type: 'ENABLE_PICK_MODE' }
   | { type: 'DISABLE_PICK_MODE' }
   | { type: 'REPLACE_COLOR'; from: string; to: string }
+  | { type: 'REPLACE_COLORS_BATCH'; pairs: Array<{ from: string; to: string }> }
   | { type: 'RESET_ALL' }
   | { type: 'RELOAD_TAB' };
 

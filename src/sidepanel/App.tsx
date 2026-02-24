@@ -19,6 +19,37 @@ function sendToContent(message: object, timeoutMs = 30000): Promise<any> {
   });
 }
 
+// 다크모드 컨버터: hex 입력 시 HSL 명도 반전 기반으로 다크 컴러 생성
+function generateDarkColor(hex: string): string {
+  if (!/^#[0-9a-fA-F]{6}$/i.test(hex)) return hex;
+  const r = parseInt(hex.slice(1,3),16)/255;
+  const g = parseInt(hex.slice(3,5),16)/255;
+  const b = parseInt(hex.slice(5,7),16)/255;
+  const max = Math.max(r,g,b), min = Math.min(r,g,b);
+  const l = (max+min)/2;
+  const d = max-min;
+  let h = 0, s = 0;
+  if (d !== 0) {
+    s = l > 0.5 ? d/(2-max-min) : d/(max+min);
+    if (max === r) h = ((g-b)/d + (g<b?6:0))/6;
+    else if (max === g) h = ((b-r)/d+2)/6;
+    else h = ((r-g)/d+4)/6;
+  }
+  const hDeg = Math.round(h*360);
+  const sPct = Math.round(s*100);
+  const lPct = Math.round(l*100);
+  let newL: number;
+  if (lPct >= 60)      newL = Math.max(8,  Math.min(40, 90 - lPct));  // 라이트 → 다크
+  else if (lPct <= 35) newL = Math.max(55, Math.min(92, 110 - lPct)); // 다크 → 라이트
+  else                 newL = 100 - lPct;                              // 미드 → 플립
+  // HSL → Hex
+  const sl = sPct/100, ll = newL/100;
+  const k = (n: number) => (n + hDeg/30) % 12;
+  const a = sl * Math.min(ll, 1-ll);
+  const f = (n: number) => Math.round((ll - a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1))))*255);
+  return '#'+[f(0),f(8),f(4)].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+
 // 그룹 메타데이터
 const GROUP_META: Record<ColorSource, { label: string }> = {
   'css-var':    { label: 'CSS Variables' },
@@ -84,10 +115,57 @@ const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }>
 const USAGE_PRIORITY: UsageType[] = ['background', 'text', 'border', 'other'];
 
 export default function App() {
-  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys } = useColorStore();
+  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys, isDarkMode, setIsDarkMode, resetAllToInitial } = useColorStore();
   const [error, setError] = useState<ErrorType>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('');
+  const [showPickToast, setShowPickToast] = useState(false);
+  const [pickToastVisible, setPickToastVisible] = useState(false);
+  const pickToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [showDarkToast, setShowDarkToast] = useState(false);
+  const [darkToastVisible, setDarkToastVisible] = useState(false);
+
+  const handlePickActivate = useCallback(() => {
+    if (pickToastTimerRef.current) clearTimeout(pickToastTimerRef.current);
+    setShowPickToast(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => setPickToastVisible(true)));
+    pickToastTimerRef.current = setTimeout(() => {
+      setPickToastVisible(false);
+      setTimeout(() => setShowPickToast(false), 300);
+    }, 3000);
+  }, []);
+
+  const handleDarkModeToggle = useCallback(async () => {
+    if (isDarkMode) {
+      // 다크모드 해제: 펜이지 상태 리셋 후 스토어 동기화
+      await sendToContent({ type: 'RESET_ALL' }, 5000);
+      resetAllToInitial();
+      setIsDarkMode(false);
+    } else {
+      // 다크모드 활성화: 현재 컨잘 기준 다크 컴러 생성후 일괄 적용
+      if (colors.length === 0) {
+        // 색상이 도출되지 않은 경우 먼저 스캔
+        return;
+      }
+      const pairs = colors
+        .map(c => ({ from: c.hex, to: generateDarkColor(c.hex) }))
+        .filter(p => p.from !== p.to);
+      if (pairs.length === 0) return;
+      await sendToContent({ type: 'REPLACE_COLORS_BATCH', pairs }, 10000);
+      // 스토어 동기화
+      for (const { from, to } of pairs) {
+        updateColorHex(from, to);
+      }
+      setIsDarkMode(true);
+      // 토스트 표시
+      setShowDarkToast(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => setDarkToastVisible(true)));
+      setTimeout(() => {
+        setDarkToastVisible(false);
+        setTimeout(() => setShowDarkToast(false), 300);
+      }, 3000);
+    }
+  }, [isDarkMode, colors, updateColorHex, setIsDarkMode, resetAllToInitial]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   // 메시지 핸들러에서 최신 colors/mode에 접근하기 위한 ref
   const colorsRef = useRef<ColorEntry[]>(colors);
@@ -351,10 +429,34 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen bg-[#f2f2f5]">
+      {/* Pick Mode Toast */}
+      {showPickToast && (
+        <div
+          className="fixed inset-0 flex justify-center items-center z-50 pointer-events-none"
+          style={{ transition: 'opacity 0.3s', opacity: pickToastVisible ? 1 : 0 }}
+        >
+          <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-5 py-3 rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
+            이 페이지에서 선택한 객체들의 색상을 확인/수정할 수 있습니다.
+          </div>
+        </div>
+      )}
+      {/* Dark Mode Toast */}
+      {showDarkToast && (
+        <div
+          className="fixed inset-0 flex justify-center items-center z-50 pointer-events-none"
+          style={{ transition: 'opacity 0.3s', opacity: darkToastVisible ? 1 : 0 }}
+        >
+          <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-5 py-3 rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
+            다크모드 컴러가 적용되었습니다.
+          </div>
+        </div>
+      )}
       {/* 툴바 (로고 + 버튼 + 검색) */}
       <Toolbar
         onExtract={extractColors}
         onReset={handleReset}
+        onPickActivate={handlePickActivate}
+        onDarkModeToggle={handleDarkModeToggle}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         category={categoryFilter}

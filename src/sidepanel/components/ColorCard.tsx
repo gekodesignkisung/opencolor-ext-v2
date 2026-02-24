@@ -146,9 +146,7 @@ export default function ColorCard({ entry }: Props) {
     <div
       ref={cardRef}
       data-card-key={entry.key}
-      className={`relative flex items-stretch min-h-[60px] transition-all ${
-        isPicked ? 'ring-2 ring-[#4b6bfb]' : ''
-      }`}
+      className="relative flex items-stretch min-h-[60px] transition-all"
     >
       {/* 60x60 full circle 컬러 박스 */}
       <div className="relative shrink-0 w-[60px] flex items-start justify-center" style={{ '--cl-color': localHex } as React.CSSProperties}>
@@ -179,7 +177,9 @@ export default function ColorCard({ entry }: Props) {
       </div>
 
       {/* 정보 영역 */}
-      <div className="flex-1 min-w-0 px-[12px] py-2 flex flex-col justify-center gap-1 bg-white border-b border-[#DCDCDC]">
+      <div className={`flex-1 min-w-0 px-[12px] py-2 flex flex-col justify-center gap-1 bg-white border-b ${
+        isPicked ? 'border-[#4b6bfb] border-b-2' : 'border-[#DCDCDC]'
+      }`}>
         {/* 첫 줄: 이름 (cssVar / TW 클래스 / 셀렉터) */}
         <div className="flex flex-wrap gap-x-2 gap-y-1 leading-[110%] -mt-[4px]">
           {metaTags.length > 0 ? metaTags.map((tag) => (

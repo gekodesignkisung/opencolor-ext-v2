@@ -12,9 +12,37 @@ try {
 // ─── 색상 파싱 유틸 ───────────────────────────────────────────────────────────
 
 /**
- * rgb()/rgba(), #hex, hsl()/hsla(), modern space-syntax 모두 지원
+ * rgb()/rgba(), #hex, hsl()/hsla(), oklch(), oklab(), lch(), lab(), color() 지원
  * getComputedStyle 반환값(항상 rgb/rgba)은 물론 스타일시트 선언값(hex/hsl)도 파싱
  */
+
+// linear sRGB → sRGB 감마 인코딩
+function linearToSrgb(c: number): number {
+  const cC = Math.max(0, Math.min(1, c));
+  return cC <= 0.0031308 ? 12.92 * cC : 1.055 * Math.pow(cC, 1 / 2.4) - 0.055;
+}
+// sRGB → linear sRGB 감마 디코딩
+function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+// oklch(L C H) → [r,g,b] 0-255
+function oklchToRgb255(L: number, C: number, H: number): [number, number, number] {
+  const hRad = (H * Math.PI) / 180;
+  const a = C * Math.cos(hRad), b = C * Math.sin(hRad);
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
+  const lr =  4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const lb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+  return [Math.round(linearToSrgb(lr)*255), Math.round(linearToSrgb(lg)*255), Math.round(linearToSrgb(lb)*255)];
+}
+// oklab(L a b) → [r,g,b] 0-255
+function oklabToRgb255(L: number, a: number, b: number): [number, number, number] {
+  return oklchToRgb255(L, Math.sqrt(a*a + b*b), Math.atan2(b, a) * 180 / Math.PI);
+}
+
 function parseColor(color: string): [number, number, number, number] | null {
   if (!color || color === 'transparent' || color === 'none') return null;
 
@@ -45,19 +73,89 @@ function parseColor(color: string): [number, number, number, number] | null {
       return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), parseInt(h.slice(6,8),16)/255];
   }
 
-  // hsl() / hsla()
-  const hslM = color.match(/hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+))?\s*\)/);
+  // hsl() / hsla() — 쉼표 및 space 구문 모두
+  const hslM = color.match(/hsla?\(\s*([\d.]+)(?:deg)?\s*[,\s]\s*([\d.]+)%\s*[,\s]\s*([\d.]+)%(?:[,\/]\s*([\d.]+%?))?\s*\)/);
   if (hslM) {
     const hDeg = +hslM[1], s = +hslM[2] / 100, l = +hslM[3] / 100;
-    const a = hslM[4] !== undefined ? +hslM[4] : 1;
+    const a4 = hslM[4] !== undefined
+      ? (hslM[4].endsWith('%') ? parseFloat(hslM[4]) / 100 : +hslM[4])
+      : 1;
     const k = (n: number) => (n + hDeg / 30) % 12;
     const c = s * Math.min(l, 1 - l);
     const f = (n: number) =>
       Math.round((l - c * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))) * 255);
-    return [f(0), f(8), f(4), a];
+    return [f(0), f(8), f(4), a4];
+  }
+
+  // oklch(L C H [/ A])  — L: 0-1 또는 0%-100%, C: 0-0.5, H: 0-360
+  const oklchM = color.match(/oklch\(\s*([\d.]+%?)\s+([\d.]+%?)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)/);
+  if (oklchM) {
+    const Lraw = oklchM[1], Craw = oklchM[2];
+    const LL = Lraw.endsWith('%') ? parseFloat(Lraw)/100 : +Lraw;
+    const CC = Craw.endsWith('%') ? parseFloat(Craw)/100*0.4 : +Craw;
+    const HH = +oklchM[3];
+    const aa = oklchM[4] !== undefined
+      ? (oklchM[4].endsWith('%') ? parseFloat(oklchM[4])/100 : +oklchM[4])
+      : 1;
+    const [r,g,b] = oklchToRgb255(LL, CC, HH);
+    return [r, g, b, aa];
+  }
+
+  // oklab(L a b [/ A])
+  const oklabM = color.match(/oklab\(\s*([\d.]+%?)\s+(-?[\d.]+%?)\s+(-?[\d.]+%?)(?:\s*\/\s*([\d.]+%?))?\s*\)/);
+  if (oklabM) {
+    const LL = oklabM[1].endsWith('%') ? parseFloat(oklabM[1])/100 : +oklabM[1];
+    const AA = oklabM[2].endsWith('%') ? parseFloat(oklabM[2])/100*0.4 : +oklabM[2];
+    const BB = oklabM[3].endsWith('%') ? parseFloat(oklabM[3])/100*0.4 : +oklabM[3];
+    const aa = oklabM[4] !== undefined
+      ? (oklabM[4].endsWith('%') ? parseFloat(oklabM[4])/100 : +oklabM[4])
+      : 1;
+    const [r,g,b] = oklabToRgb255(LL, AA, BB);
+    return [r, g, b, aa];
+  }
+
+  // color(srgb R G B [/ A])  또는 color(srgb-linear ...)  — 0-1 범위
+  const colorFnM = color.match(/color\(\s*([\w-]+)\s+(-?[\d.]+%?)\s+(-?[\d.]+%?)\s+(-?[\d.]+%?)(?:\s*\/\s*([\d.]+%?))?\s*\)/);
+  if (colorFnM) {
+    const space = colorFnM[1];
+    let rr = +colorFnM[2], gg = +colorFnM[3], bb = +colorFnM[4];
+    const aa = colorFnM[5] !== undefined
+      ? (colorFnM[5].endsWith('%') ? parseFloat(colorFnM[5])/100 : +colorFnM[5])
+      : 1;
+    if (space === 'srgb') {
+      return [Math.round(Math.max(0,Math.min(1,rr))*255), Math.round(Math.max(0,Math.min(1,gg))*255), Math.round(Math.max(0,Math.min(1,bb))*255), aa];
+    }
+    if (space === 'srgb-linear') {
+      return [Math.round(linearToSrgb(rr)*255), Math.round(linearToSrgb(gg)*255), Math.round(linearToSrgb(bb)*255), aa];
+    }
+    if (space === 'display-p3') {
+      // Display P3 → linear sRGB matrix
+      const lr = srgbToLinear(rr), lg = srgbToLinear(gg), lb = srgbToLinear(bb);
+      const lrS =  1.2249401*lr - 0.2249401*lg;
+      const lgS = -0.0420576*lr + 1.0420576*lg;
+      const lbS =                              1.0*lb; // simplified (P3 blue ≈ sRGB blue)
+      return [Math.round(linearToSrgb(lrS)*255), Math.round(linearToSrgb(lgS)*255), Math.round(linearToSrgb(lbS)*255), aa];
+    }
   }
 
   return null;
+}
+
+/** 그라디언트 / box-shadow 문자열에서 색상 파싱 (rgb, oklch 등 포함) */
+function parseColorsFromStr(str: string): Array<[number,number,number,number]> {
+  const results: Array<[number,number,number,number]> = [];
+  // rgb()/rgba()
+  const rgbPat = /rgba?\([^)]+\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = rgbPat.exec(str)) !== null) {
+    const p = parseColor(m[0]); if (p) results.push(p);
+  }
+  // oklch()/oklab()/hsl() — 이미 getComputedStyle이 rgb로 변환하는 경우가 대부분이나 혹시 모르니 처리
+  const modernPat = /(?:oklch|oklab|hsl|hsla|color)\([^)]+\)/g;
+  while ((m = modernPat.exec(str)) !== null) {
+    const p = parseColor(m[0]); if (p) results.push(p);
+  }
+  return results;
 }
 
 function toHex(r: number, g: number, b: number): string {
@@ -190,13 +288,16 @@ function extractClassesFromSelector(selector: string): string[] {
 // ─── 메인 색상 추출 ───────────────────────────────────────────────────────────
 
 const COLOR_PROP_DEFS: { prop: string; type: UsageType }[] = [
-  { prop: 'background-color',    type: 'background' },
-  { prop: 'color',               type: 'text' },
-  { prop: 'border-color',        type: 'border' },
-  { prop: 'outline-color',       type: 'border' },
+  { prop: 'background-color',      type: 'background' },
+  { prop: 'color',                 type: 'text' },
+  { prop: 'border-color',          type: 'border' },
+  { prop: 'outline-color',         type: 'border' },
   { prop: 'text-decoration-color', type: 'text' },
-  { prop: 'fill',                type: 'other' },   // SVG
-  { prop: 'stroke',              type: 'other' },   // SVG
+  { prop: 'caret-color',           type: 'text' },   // 텍스트 입력 커서
+  { prop: 'accent-color',          type: 'other' },  // 폼/체크박스 강조색
+  { prop: 'fill',                  type: 'other' },  // SVG
+  { prop: 'stroke',                type: 'other' },  // SVG
+  { prop: 'column-rule-color',     type: 'border' }, // 다단 구분선
 ];
 
 // ─── 도큐먼트 유틸 (iframe + Shadow DOM 지원) ────────────────────────────────
@@ -332,6 +433,24 @@ function extractColors(): ColorEntry[] {
 
       addToMap(hex, raw, type, a, source, elementId, className, cssVarName);
     });
+
+    // ─── background-image 그라디언트 컬러 추출 ────────────────────────
+    const bgImg = cs.getPropertyValue('background-image').trim();
+    if (bgImg && bgImg !== 'none' && /(linear|radial|conic)-gradient/.test(bgImg)) {
+      parseColorsFromStr(bgImg).forEach(([r, g, b, a]) => {
+        if (a === 0) return;
+        addToMap(toHex(r,g,b), bgImg, 'background', a, 'stylesheet', elementId);
+      });
+    }
+
+    // ─── box-shadow 컬러 추출 ─────────────────────────────────────────
+    const boxShadow = cs.getPropertyValue('box-shadow').trim();
+    if (boxShadow && boxShadow !== 'none') {
+      parseColorsFromStr(boxShadow).forEach(([r, g, b, a]) => {
+        if (a === 0) return;
+        addToMap(toHex(r,g,b), boxShadow, 'other', a, 'stylesheet', elementId);
+      });
+    }
 
     // ─── 의사요소 (::before / ::after) ─────────────────────────────────
     for (const pseudo of ['::before', '::after'] as const) {
@@ -515,6 +634,10 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
 .val-wrap{background:#e6e7ea;display:flex;align-items:center;width:120px;height:32px;padding:0 4px;margin-top:10px;}
 .val-pfx{font:500 14px/1 system-ui,sans-serif;color:#354259;margin-left:4px;margin-right:-2px;flex-shrink:0;}
 .val-inp{background:transparent;text-align:center;font:500 14px/1 system-ui,sans-serif;color:#354259;border:none;outline:none;width:100%;}
+.tri-wrap{display:flex;gap:4px;margin-top:10px;}
+.tri-field{display:flex;flex-direction:column;align-items:center;gap:2px;}
+.tri-inp{width:34px;height:32px;text-align:center;background:#e6e7ea;border:none;outline:none;font:500 13px/1 system-ui,sans-serif;color:#354259;}
+.tri-lbl{font:500 11px/1 system-ui,sans-serif;color:#888;}
 .btns{display:flex;width:260px;}
 .btn{flex:1;height:50px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;}
 .btn img{transition:transform .15s ease;}
@@ -532,7 +655,12 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
       <div class="fmt-btn" id="fmt-btn"><span id="fmt-lbl">HEX</span><svg width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1L5 5L9 1" stroke="#888" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
       <div class="fmt-drop" id="fmt-drop"><div class="fmt-opt" data-fmt="hex">HEX</div><div class="fmt-opt" data-fmt="rgb">RGB</div><div class="fmt-opt" data-fmt="hsv">HSV</div></div>
     </div>
-    <div class="val-wrap"><span class="val-pfx" id="val-pfx">#</span><input class="val-inp" id="val-inp" type="text" maxlength="9"></div>
+    <div class="val-wrap" id="val-wrap"><span class="val-pfx" id="val-pfx">#</span><input class="val-inp" id="val-inp" type="text" maxlength="9"></div>
+    <div class="tri-wrap" id="tri-wrap" style="display:none">
+      <div class="tri-field"><input class="tri-inp" id="tri-0" type="text" maxlength="3"><span class="tri-lbl" id="tri-lbl-0">R</span></div>
+      <div class="tri-field"><input class="tri-inp" id="tri-1" type="text" maxlength="3"><span class="tri-lbl" id="tri-lbl-1">G</span></div>
+      <div class="tri-field"><input class="tri-inp" id="tri-2" type="text" maxlength="3"><span class="tri-lbl" id="tri-lbl-2">B</span></div>
+    </div>
   </div>
 </div>
 <div class="btns">
@@ -542,23 +670,31 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
 
   document.body.appendChild(host);
 
-  const palEl  = shadow.getElementById('pal')!;
-  const palSat = shadow.getElementById('pal-sat')! as HTMLElement;
-  const palCur = shadow.getElementById('pal-cur')! as HTMLElement;
-  const hueSl  = shadow.getElementById('hue-sl')! as HTMLElement;
-  const hueT   = shadow.getElementById('hue-t')!  as HTMLElement;
-  const satSl  = shadow.getElementById('sat-sl')! as HTMLElement;
-  const satT   = shadow.getElementById('sat-t')!  as HTMLElement;
-  const valSl  = shadow.getElementById('val-sl')! as HTMLElement;
-  const valT   = shadow.getElementById('val-t')!  as HTMLElement;
-  const swEl   = shadow.getElementById('sw')!     as HTMLElement;
-  const fmtBtn = shadow.getElementById('fmt-btn')! as HTMLElement;
-  const fmtLbl = shadow.getElementById('fmt-lbl')! as HTMLElement;
-  const fmtDrop= shadow.getElementById('fmt-drop')! as HTMLElement;
-  const valPfx = shadow.getElementById('val-pfx')! as HTMLElement;
-  const valInp = shadow.getElementById('val-inp')! as HTMLInputElement;
-  const btnC   = shadow.getElementById('btn-c')!  as HTMLButtonElement;
-  const btnS   = shadow.getElementById('btn-s')!  as HTMLButtonElement;
+  const palEl   = shadow.getElementById('pal')!;
+  const palSat  = shadow.getElementById('pal-sat')! as HTMLElement;
+  const palCur  = shadow.getElementById('pal-cur')! as HTMLElement;
+  const hueSl   = shadow.getElementById('hue-sl')! as HTMLElement;
+  const hueT    = shadow.getElementById('hue-t')!  as HTMLElement;
+  const satSl   = shadow.getElementById('sat-sl')! as HTMLElement;
+  const satT    = shadow.getElementById('sat-t')!  as HTMLElement;
+  const valSl   = shadow.getElementById('val-sl')! as HTMLElement;
+  const valT    = shadow.getElementById('val-t')!  as HTMLElement;
+  const swEl    = shadow.getElementById('sw')!     as HTMLElement;
+  const fmtBtn  = shadow.getElementById('fmt-btn')! as HTMLElement;
+  const fmtLbl  = shadow.getElementById('fmt-lbl')! as HTMLElement;
+  const fmtDrop = shadow.getElementById('fmt-drop')! as HTMLElement;
+  const valWrap = shadow.getElementById('val-wrap')! as HTMLElement;
+  const valPfx  = shadow.getElementById('val-pfx')! as HTMLElement;
+  const valInp  = shadow.getElementById('val-inp')! as HTMLInputElement;
+  const triWrap = shadow.getElementById('tri-wrap')! as HTMLElement;
+  const tri0    = shadow.getElementById('tri-0')! as HTMLInputElement;
+  const tri1    = shadow.getElementById('tri-1')! as HTMLInputElement;
+  const tri2    = shadow.getElementById('tri-2')! as HTMLInputElement;
+  const triLbl0 = shadow.getElementById('tri-lbl-0')! as HTMLElement;
+  const triLbl1 = shadow.getElementById('tri-lbl-1')! as HTMLElement;
+  const triLbl2 = shadow.getElementById('tri-lbl-2')! as HTMLElement;
+  const btnC    = shadow.getElementById('btn-c')!  as HTMLButtonElement;
+  const btnS    = shadow.getElementById('btn-s')!  as HTMLButtonElement;
 
   function syncUI() {
     const hex = _hsvToHex(pH, pS, pV);
@@ -573,16 +709,26 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
     valT.style.left = pV + '%';
     swEl.style.background = hex;
     swEl.style.border = hex.toLowerCase() === '#ffffff' ? '1px solid #ddd' : 'none';
-    if (colorFmt === 'hex') {
+    if (colorFmt === 'rgb') {
+      valWrap.style.display = 'none';
+      triWrap.style.display = 'flex';
+      triLbl0.textContent = 'R'; triLbl1.textContent = 'G'; triLbl2.textContent = 'B';
+      const [r,g,b] = _hsvToRgb(pH, pS, pV);
+      if (shadow.activeElement !== tri0) tri0.value = String(r);
+      if (shadow.activeElement !== tri1) tri1.value = String(g);
+      if (shadow.activeElement !== tri2) tri2.value = String(b);
+    } else if (colorFmt === 'hsv') {
+      valWrap.style.display = 'none';
+      triWrap.style.display = 'flex';
+      triLbl0.textContent = 'H'; triLbl1.textContent = 'S'; triLbl2.textContent = 'V';
+      if (shadow.activeElement !== tri0) tri0.value = String(pH);
+      if (shadow.activeElement !== tri1) tri1.value = String(pS);
+      if (shadow.activeElement !== tri2) tri2.value = String(pV);
+    } else {
+      valWrap.style.display = '';
+      triWrap.style.display = 'none';
       valPfx.style.display = '';
       valInp.value = hex.slice(1).toUpperCase();
-    } else if (colorFmt === 'rgb') {
-      valPfx.style.display = 'none';
-      const [r,g,b] = _hsvToRgb(pH, pS, pV);
-      valInp.value = `R${r} G${g} B${b}`;
-    } else {
-      valPfx.style.display = 'none';
-      valInp.value = `${pH} ${pS} ${pV}`;
     }
   }
   syncUI();
@@ -637,21 +783,31 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
   valInp.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Enter') {
       const v = valInp.value.trim();
-      if (colorFmt === 'hex' && /^[0-9a-fA-F]{6}$/.test(v)) {
+      if (/^[0-9a-fA-F]{6}$/.test(v)) {
         [pH, pS, pV] = hexToHsv('#' + v); syncUI();
-      } else if (colorFmt === 'rgb') {
-        const m = v.match(/^R?\s*(\d{1,3})\s+G?\s*(\d{1,3})\s+B?\s*(\d{1,3})$/i);
-        if (m && +m[1]<=255 && +m[2]<=255 && +m[3]<=255) {
-          [pH, pS, pV] = hexToHsv('#'+[+m[1],+m[2],+m[3]].map(n=>n.toString(16).padStart(2,'0')).join('')); syncUI();
-        }
-      } else if (colorFmt === 'hsv') {
-        const m = v.match(/^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})$/);
-        if (m && +m[1]<=360 && +m[2]<=100 && +m[3]<=100) { pH=+m[1]; pS=+m[2]; pV=+m[3]; syncUI(); }
       }
     }
     e.stopPropagation();
   });
   valInp.addEventListener('click', (e: Event) => e.stopPropagation());
+
+  function applyTriInput() {
+    const v0 = tri0.value.trim(), v1 = tri1.value.trim(), v2 = tri2.value.trim();
+    const n0 = parseInt(v0), n1 = parseInt(v1), n2 = parseInt(v2);
+    if (isNaN(n0) || isNaN(n1) || isNaN(n2)) return;
+    if (colorFmt === 'rgb' && n0 <= 255 && n1 <= 255 && n2 <= 255) {
+      [pH, pS, pV] = hexToHsv('#' + [n0,n1,n2].map(n => n.toString(16).padStart(2,'0')).join('')); syncUI();
+    } else if (colorFmt === 'hsv' && n0 <= 360 && n1 <= 100 && n2 <= 100) {
+      pH = n0; pS = n1; pV = n2; syncUI();
+    }
+  }
+  [tri0, tri1, tri2].forEach((inp) => {
+    inp.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter') applyTriInput(); e.stopPropagation(); });
+    inp.addEventListener('change', () => applyTriInput());
+    inp.addEventListener('focus', (e: Event) => (e.target as HTMLInputElement).select());
+    inp.addEventListener('click', (e: Event) => e.stopPropagation());
+  });
+
   shadow.addEventListener('click',  (e: Event) => e.stopPropagation());
 
   function cleanup() {
@@ -740,6 +896,7 @@ function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy:
   const cs2 = win2.getComputedStyle(el);
   const hexProps = new Map<string, string[]>();
   for (const { prop } of COLOR_PROP_DEFS) {
+    if (!isColorPropVisible(cs2, prop)) continue;
     const raw = cs2.getPropertyValue(prop).trim();
     if (!raw || isTransparent(raw)) continue;
     const parsed = parseColor(raw);
@@ -790,6 +947,22 @@ function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy:
     const r2 = el.getBoundingClientRect();
     showPagePicker(hex, r2.left + r2.width / 2, r2.top + r2.height / 2);
   });
+}
+
+// ─── 색상 속성 가시성 체크 (outline/border가 실제로 표시될 때만 색상 포함) ────
+
+function isColorPropVisible(cs: CSSStyleDeclaration, prop: string): boolean {
+  if (prop === 'outline-color') {
+    const style = cs.getPropertyValue('outline-style').trim();
+    return !!style && style !== 'none';
+  }
+  if (prop === 'border-color') {
+    const style = cs.getPropertyValue('border-style').trim();
+    if (!style || style === 'none' || style === 'hidden') return false;
+    const width = cs.getPropertyValue('border-width').trim();
+    return width !== '0px';
+  }
+  return true;
 }
 
 // ─── 요소 선택 모드 ──────────────────────────────────────────────────────────
@@ -867,6 +1040,7 @@ function onPickDown(e: Event): void {
   const cs = win.getComputedStyle(el);
   const hexList: string[] = [];
   for (const { prop } of COLOR_PROP_DEFS) {
+    if (!isColorPropVisible(cs, prop)) continue;
     const raw = cs.getPropertyValue(prop).trim();
     if (!raw || isTransparent(raw)) continue;
     const parsed = parseColor(raw);
@@ -1157,6 +1331,10 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
     case 'ENABLE_PICK_MODE': enablePickMode(); sendResponse({ ok: true }); break;
     case 'DISABLE_PICK_MODE': disablePickMode(); sendResponse({ ok: true }); break;
     case 'REPLACE_COLOR': replaceColor(msg.from, msg.to); sendResponse({ ok: true }); break;
+    case 'REPLACE_COLORS_BATCH':
+      for (const { from, to } of msg.pairs) replaceColor(from, to);
+      sendResponse({ ok: true });
+      break;
     case 'RESET_ALL': resetAllColors(); sendResponse({ ok: true }); break;
   }
   return true;
