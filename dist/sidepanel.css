@@ -550,6 +550,9 @@ video {
 .mb-2 {
   margin-bottom: 0.5rem;
 }
+.mb-\[3px\] {
+  margin-bottom: 3px;
+}
 .ml-1 {
   margin-left: 0.25rem;
 }
@@ -616,6 +619,9 @@ video {
 }
 .h-\[36px\] {
   height: 36px;
+}
+.h-\[48px\] {
+  height: 48px;
 }
 .h-\[50px\] {
   height: 50px;
@@ -740,6 +746,9 @@ video {
 .items-start {
   align-items: flex-start;
 }
+.items-end {
+  align-items: flex-end;
+}
 .items-center {
   align-items: center;
 }
@@ -754,9 +763,6 @@ video {
 }
 .gap-0 {
   gap: 0px;
-}
-.gap-0\.5 {
-  gap: 0.125rem;
 }
 .gap-1 {
   gap: 0.25rem;
@@ -782,6 +788,9 @@ video {
 .gap-\[4px\] {
   gap: 4px;
 }
+.gap-\[6px\] {
+  gap: 6px;
+}
 .gap-x-2 {
   -moz-column-gap: 0.5rem;
        column-gap: 0.5rem;
@@ -801,6 +810,9 @@ video {
 .overflow-y-auto {
   overflow-y: auto;
 }
+.whitespace-nowrap {
+  white-space: nowrap;
+}
 .whitespace-pre-line {
   white-space: pre-line;
 }
@@ -810,6 +822,9 @@ video {
 .rounded-2xl {
   border-radius: 1rem;
 }
+.rounded-\[30px\] {
+  border-radius: 30px;
+}
 .rounded-\[3px\] {
   border-radius: 3px;
 }
@@ -818,6 +833,10 @@ video {
 }
 .rounded-full {
   border-radius: 9999px;
+}
+.rounded-t-\[5px\] {
+  border-top-left-radius: 5px;
+  border-top-right-radius: 5px;
 }
 .border {
   border-width: 1px;
@@ -869,6 +888,10 @@ video {
   --tw-border-opacity: 1;
   border-color: rgb(221 221 221 / var(--tw-border-opacity, 1));
 }
+.border-\[\#f59e0b\] {
+  --tw-border-opacity: 1;
+  border-color: rgb(245 158 11 / var(--tw-border-opacity, 1));
+}
 .border-\[trbl\] {
   border-color: trbl;
 }
@@ -879,6 +902,10 @@ video {
 .border-t-\[\#808085\] {
   --tw-border-opacity: 1;
   border-top-color: rgb(128 128 133 / var(--tw-border-opacity, 1));
+}
+.bg-\[\#0054DC\] {
+  --tw-bg-opacity: 1;
+  background-color: rgb(0 84 220 / var(--tw-bg-opacity, 1));
 }
 .bg-\[\#1a1a1a\]\/90 {
   background-color: rgb(26 26 26 / 0.9);
@@ -942,10 +969,6 @@ video {
   padding-left: 0.375rem;
   padding-right: 0.375rem;
 }
-.px-2\.5 {
-  padding-left: 0.625rem;
-  padding-right: 0.625rem;
-}
 .px-3 {
   padding-left: 0.75rem;
   padding-right: 0.75rem;
@@ -958,9 +981,17 @@ video {
   padding-left: 1.25rem;
   padding-right: 1.25rem;
 }
+.px-\[10px\] {
+  padding-left: 10px;
+  padding-right: 10px;
+}
 .px-\[12px\] {
   padding-left: 12px;
   padding-right: 12px;
+}
+.px-\[30px\] {
+  padding-left: 30px;
+  padding-right: 30px;
 }
 .px-\[4px\] {
   padding-left: 4px;
@@ -1002,6 +1033,9 @@ video {
 .pl-2 {
   padding-left: 0.5rem;
 }
+.pl-3 {
+  padding-left: 0.75rem;
+}
 .pr-1 {
   padding-right: 0.25rem;
 }
@@ -1037,6 +1071,9 @@ video {
 }
 .text-\[15px\] {
   font-size: 15px;
+}
+.text-\[18px\] {
+  font-size: 18px;
 }
 .text-sm {
   font-size: 0.875rem;
@@ -1213,6 +1250,10 @@ body {
 .cl-color-box {
   background-color: var(--cl-color, #000);
 }
+.hover\:bg-\[\#0048C0\]:hover {
+  --tw-bg-opacity: 1;
+  background-color: rgb(0 72 192 / var(--tw-bg-opacity, 1));
+}
 .hover\:bg-gray-100:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(243 244 246 / var(--tw-bg-opacity, 1));
@@ -1239,6 +1280,12 @@ body {
 .hover\:text-\[\#e74c3c\]:hover {
   --tw-text-opacity: 1;
   color: rgb(231 76 60 / var(--tw-text-opacity, 1));
+}
+.disabled\:cursor-not-allowed:disabled {
+  cursor: not-allowed;
+}
+.disabled\:opacity-40:disabled {
+  opacity: 0.4;
 }
 
 

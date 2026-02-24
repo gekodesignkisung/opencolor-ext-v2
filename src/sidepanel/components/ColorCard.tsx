@@ -43,12 +43,32 @@ export default function ColorCard({ entry }: Props) {
   const [hexInput, setHexInput] = useState(entry.hex);
   // 피커 드래그 중 임시 색상 (store는 닫힐 때만 업데이트 → 키 변경 방지)
   const [localHex, setLocalHex] = useState(entry.hex);
+  const [flashActive, setFlashActive] = useState(false);
   const originalHexRef = useRef(entry.hex); // 피커 열 때의 원본 hex
   const inputRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // pick 모드에서 클릭한 요소의 색상 그룹에 포함 여부
   const isPicked = pickedKeys.includes(entry.key);
+
+  // 언마운트 시 flash 타이머 정리
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  function handleInfoAreaClick() {
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    sendToContent({ type: 'HIGHLIGHT_COLOR', hex: entry.hex });
+    setFlashActive(true);
+    flashTimerRef.current = setTimeout(() => {
+      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+      setFlashActive(false);
+      flashTimerRef.current = null;
+    }, 2500);
+  }
 
   // pick mode에서 객체 클릭 시 자동으로 피커 오픈
   useEffect(() => {
@@ -153,12 +173,12 @@ export default function ColorCard({ entry }: Props) {
         <button
           type="button"
           onClick={handleColorBoxClick}
-          title="컬러 피커 열기"
+          title="Open color picker"
           className="cl-color-box w-[60px] h-[60px] rounded-full block"
           style={isLighterThan(localHex) ? { boxShadow: 'inset 0 0 0 1px #ddd' } : undefined}
         />
         {isModified && (
-          <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#ccc]" title="수정됨" />
+          <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#ccc]" title="Modified" />
         )}
         {showPicker && (
           <>
@@ -177,9 +197,12 @@ export default function ColorCard({ entry }: Props) {
       </div>
 
       {/* 정보 영역 */}
-      <div className={`flex-1 min-w-0 px-[12px] py-2 flex flex-col justify-center gap-1 bg-white border-b ${
-        isPicked ? 'border-[#4b6bfb] border-b-2' : 'border-[#DCDCDC]'
-      }`}>
+      <div
+        className={`flex-1 min-w-0 px-[12px] py-2 flex flex-col justify-center gap-1 bg-white border-b cursor-pointer select-none ${
+          (flashActive || isPicked) ? 'border-[#f59e0b] border-b-2' : 'border-[#DCDCDC]'
+        }`}
+        onClick={handleInfoAreaClick}
+      >
         {/* 첫 줄: 이름 (cssVar / TW 클래스 / 셀렉터) */}
         <div className="flex flex-wrap gap-x-2 gap-y-1 leading-[110%] -mt-[4px]">
           {metaTags.length > 0 ? metaTags.map((tag) => (
@@ -210,7 +233,7 @@ export default function ColorCard({ entry }: Props) {
             <button
               type="button"
               onClick={handleHexClick}
-              title="HEX 직접 입력"
+              title="Edit HEX value"
               className="font-medium text-[12px] text-[#666] hover:text-[#333] transition-colors uppercase"
             >
               {localHex}
@@ -220,7 +243,7 @@ export default function ColorCard({ entry }: Props) {
             <button
               type="button"
               onClick={handleReset}
-              title={`원래색 되돌리기 (${entry.initialHex})`}
+              title={`Revert to original (${entry.initialHex})`}
               className="text-[#aaa] hover:text-[#e74c3c] transition-colors"
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">

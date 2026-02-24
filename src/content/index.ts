@@ -501,6 +501,21 @@ function highlightColor(hex: string): void {
       if (matches) el.classList.add(HIGHLIGHT_CLASS);
     });
   });
+
+  // 하이라이트된 요소 중 뷰포트 밖에 있는 첫 번째 요소로 스크롤
+  const highlighted = Array.from(document.querySelectorAll<HTMLElement>(`.${HIGHLIGHT_CLASS}`));
+  if (highlighted.length === 0) return;
+
+  const inViewport = (el: HTMLElement): boolean => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+  };
+
+  // 뷰포트 안에 있는 요소가 하나도 없을 때만 스크롤
+  const anyVisible = highlighted.some(inViewport);
+  if (!anyVisible) {
+    highlighted[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 }
 
 function clearHighlight(): void {
@@ -1011,12 +1026,10 @@ function onPickDown(e: Event): void {
   if (document.getElementById(HOVER_MENU_ID)) {
     if (isHoverMenuTarget(e)) {
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-    } else {
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      hideHoverMenu();
-      pendingPickerHexList = [];
+      return;
     }
-    return;
+    // 메뉴 외부 클릭: 메뉴를 닫고 클릭한 요소 처리를 계속 진행 (return 안 함)
+    hideHoverMenu();
   }
 
   const target = e.target;

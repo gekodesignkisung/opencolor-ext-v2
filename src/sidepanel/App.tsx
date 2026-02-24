@@ -99,16 +99,16 @@ type ErrorType = 'unsupported_page' | 'timeout' | 'unknown' | null;
 
 const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }> = {
   unsupported_page: {
-    title: '지원하지 않는 페이지',
-    desc: 'chrome://, chrome-extension:// 페이지에서는\n색상을 추출할 수 없습니다.',
+    title: 'Unsupported Page',
+    desc: 'Colors cannot be extracted from\nchrome:// or chrome-extension:// pages.',
   },
   timeout: {
-    title: '응답 시간 초과',
-    desc: '탭을 새로고침(F5)한 뒤\n추출 버튼을 다시 눌러주세요.',
+    title: 'Request Timed Out',
+    desc: 'Please refresh the tab (F5)\nand try extracting again.',
   },
   unknown: {
-    title: '추출 실패',
-    desc: '탭을 새로고침(F5)한 뒤\n추출 버튼을 다시 눌러주세요.',
+    title: 'Extraction Failed',
+    desc: 'Please refresh the tab (F5)\nand try extracting again.',
   },
 };
 
@@ -175,6 +175,27 @@ export default function App() {
 
   // selectedKey는 hex 자체 (하이라이트 및 하단 바 표시용)
   const selectedHex = selectedKey ?? null;
+
+  // JSON 다운로드
+  const handleDownload = useCallback(() => {
+    const data = colors.map(c => ({
+      hex: c.hex,
+      initialHex: c.initialHex,
+      sources: c.sources,
+      cssVarNames: c.cssVarNames,
+      tailwindClasses: c.tailwindClasses,
+      selectorClasses: c.selectorClasses,
+      usageTypes: c.usageTypes,
+      count: c.usages.length,
+    }));
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'opencolor-export.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [colors]);
 
   // Reset: 페이지 새로고침 + store 초기화
   const handleReset = useCallback(() => {
@@ -362,7 +383,7 @@ export default function App() {
       return (
         <div className="flex flex-col items-center justify-center h-40 gap-2 text-[#888] text-sm">
           <div className="w-5 h-5 border-2 border-[#ccc] border-t-[#808085] rounded-full animate-spin" />
-          추출 중...
+          Extracting...
         </div>
       );
     }
@@ -385,7 +406,7 @@ export default function App() {
               onClick={extractColors}
               className="text-xs px-3 py-1.5 bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] transition-colors hover:bg-gray-50"
             >
-              다시 시도
+              Retry
             </button>
           )}
         </div>
@@ -394,11 +415,16 @@ export default function App() {
 
     if (colors.length === 0) {
       return (
-        <div className="flex flex-col items-center justify-center h-40 gap-2 text-[#aaa] text-sm">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <circle cx="12" cy="12" r="10" /><path d="M8 12h8M12 8v8" />
-          </svg>
-          Scan 버튼을 눌러주세요
+        <div className="flex flex-col items-center justify-center h-full">
+          <button
+            type="button"
+            onClick={extractColors}
+            className="flex items-center gap-[10px] h-[48px] px-[30px] rounded-[30px] bg-[#0054DC] hover:bg-[#0048C0] transition-colors"
+            style={{ minWidth: '196px' }}
+          >
+            <img src="icon-scan.svg" width={32} height={32} alt="" />
+            <span className="text-white text-[18px] font-medium whitespace-nowrap">Scan colors</span>
+          </button>
         </div>
       );
     }
@@ -410,7 +436,7 @@ export default function App() {
     if (visibleGroups.length === 0) {
       return (
         <div className="flex items-center justify-center h-32 text-[#aaa] text-sm">
-          검색 결과 없음
+          No results found
         </div>
       );
     }
@@ -436,7 +462,7 @@ export default function App() {
           style={{ transition: 'opacity 0.3s', opacity: pickToastVisible ? 1 : 0 }}
         >
           <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-5 py-3 rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
-            이 페이지에서 선택한 객체들의 색상을 확인/수정할 수 있습니다.
+            Inspect and edit colors of objects selected on this page.
           </div>
         </div>
       )}
@@ -447,7 +473,7 @@ export default function App() {
           style={{ transition: 'opacity 0.3s', opacity: darkToastVisible ? 1 : 0 }}
         >
           <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-5 py-3 rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
-            다크모드 컴러가 적용되었습니다.
+            Dark mode colors applied.
           </div>
         </div>
       )}
@@ -456,12 +482,57 @@ export default function App() {
         onExtract={extractColors}
         onReset={handleReset}
         onPickActivate={handlePickActivate}
-        onDarkModeToggle={handleDarkModeToggle}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         category={categoryFilter}
         onCategoryChange={setCategoryFilter}
       />
+
+      {/* Light / Dark 탭 바 — 피그마 213:705 디자인 */}
+      <div className="shrink-0 bg-[#808085] flex items-end pl-3">
+        {/* Light 탭 — 항상 아이콘만 */}
+        <button
+          type="button"
+          onClick={() => { if (isDarkMode) handleDarkModeToggle(); }}
+          className={`flex items-center gap-[4px] h-[36px] px-[10px] transition-colors rounded-t-[5px] ${
+            !isDarkMode
+              ? 'bg-white'
+              : 'bg-transparent hover:bg-white/10'
+          }`}
+        >
+          <img
+            src={!isDarkMode ? 'icon-lightmode-on.svg' : 'icon-lightmode-off.svg'}
+            width={24} height={24} alt=""
+          />
+        </button>
+        {/* Dark 탭 — 선택 시 아이콘 + "Darkmode" */}
+        <button
+          type="button"
+          onClick={() => { if (!isDarkMode) handleDarkModeToggle(); }}
+          className={`flex items-center gap-[4px] h-[36px] px-[10px] transition-colors rounded-t-[5px] ${
+            isDarkMode
+              ? 'bg-white'
+              : 'bg-transparent hover:bg-white/10'
+          }`}
+        >
+          <img
+            src={isDarkMode ? 'icon-darkmode-on.svg' : 'icon-darkmode-off.svg'}
+            width={24} height={24} alt=""
+          />
+          <span className={`text-[13px] font-regular whitespace-nowrap ${isDarkMode ? 'text-[#666]' : 'text-white'}`}>{isDarkMode ? 'Darkmode' : 'Generate Darkmode'}</span>
+        </button>
+        {/* Download Colors — 오른쪽 끝 */}
+        <button
+          type="button"
+          onClick={handleDownload}
+          title="Download colors as JSON"
+          disabled={colors.length === 0}
+          className="ml-auto flex items-center gap-[6px] h-[30px] px-[10px] mb-[3px] rounded-full text-white hover:bg-white/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <img src="icon-download.svg" width={24} height={24} alt="" />
+          <span className="text-[13px] font-regular whitespace-nowrap">Download</span>
+        </button>
+      </div>
 
       {/* 본문 */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-3 px-3 pb-3 bg-white">
@@ -481,7 +552,7 @@ export default function App() {
             onClick={() => { setSelectedKey(null); sendToContent({ type: 'CLEAR_HIGHLIGHT' }); }}
             className="ml-auto text-xs text-[#aaa] hover:text-[#555]"
           >
-            해제
+            Dismiss
           </button>
         </div>
       )}
