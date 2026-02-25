@@ -257,14 +257,6 @@ export default function ColorCard({ entry }: Props) {
           {/* 배지 그룹 */}
           <div className="flex items-center gap-1 shrink-0">
 
-            {/* 소스 배지 (border 없음) */}
-            <span
-              className="text-[10px] font-medium px-1 py-[2px] rounded-[3px] text-[#333]"
-              style={{ backgroundColor: badge.bg }}
-            >
-              {badge.label}
-            </span>
-
             {/* 사용 유형 배지 */}
             {entry.usageTypes.map((t) => (
               <span
@@ -276,8 +268,16 @@ export default function ColorCard({ entry }: Props) {
             ))}
 
             {/* 사용 횟수 (border만) */}
-            <span className="text-[10px] font-medium px-1 py-[1px] rounded-[3px] border border-[#ccc] text-[#333]">
+            <span className="text-[10px] font-medium px-1 py-[1px] rounded-[3px] border border-[#ccc] text-[#333] ml-[10px]">
               {entry.count}
+            </span>
+
+            {/* 소스 배지 — 가장 오른쪽 */}
+            <span
+              className="text-[10px] font-medium px-1 py-[2px] rounded-[3px] text-[#333]"
+              style={{ backgroundColor: badge.bg }}
+            >
+              {badge.label}
             </span>
           </div>
         </div>

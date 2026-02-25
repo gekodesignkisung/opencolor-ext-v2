@@ -488,16 +488,14 @@ export default function App() {
         onCategoryChange={setCategoryFilter}
       />
 
-      {/* Light / Dark 탭 바 — 피그마 213:705 디자인 */}
+      {/* Light / Dark 탭 바 */}
       <div className="shrink-0 bg-[#808085] flex items-end pl-3">
-        {/* Light 탭 — 항상 아이콘만 */}
+        {/* Light 탭 */}
         <button
           type="button"
           onClick={() => { if (isDarkMode) handleDarkModeToggle(); }}
-          className={`flex items-center gap-[4px] h-[36px] px-[10px] transition-colors rounded-t-[5px] ${
-            !isDarkMode
-              ? 'bg-white'
-              : 'bg-transparent hover:bg-white/10'
+          className={`flex items-center gap-[4px] h-[36px] px-[10px] transition-colors rounded-none ${
+            !isDarkMode ? 'bg-white' : 'bg-[#606066]'
           }`}
         >
           <img
@@ -505,32 +503,21 @@ export default function App() {
             width={24} height={24} alt=""
           />
         </button>
-        {/* Dark 탭 — 선택 시 아이콘 + "Darkmode" */}
+        {/* Dark 탭 */}
         <button
           type="button"
           onClick={() => { if (!isDarkMode) handleDarkModeToggle(); }}
-          className={`flex items-center gap-[4px] h-[36px] px-[10px] transition-colors rounded-t-[5px] ${
-            isDarkMode
-              ? 'bg-white'
-              : 'bg-transparent hover:bg-white/10'
+          className={`flex items-center gap-[0px] h-[36px] pl-[10px] pr-[15px] transition-colors rounded-none ${
+            isDarkMode ? 'bg-white' : 'bg-[#606066]'
           }`}
         >
           <img
             src={isDarkMode ? 'icon-darkmode-on.svg' : 'icon-darkmode-off.svg'}
             width={24} height={24} alt=""
           />
-          <span className={`text-[13px] font-regular whitespace-nowrap ${isDarkMode ? 'text-[#666]' : 'text-white'}`}>{isDarkMode ? 'Darkmode' : 'Generate Darkmode'}</span>
-        </button>
-        {/* Download Colors — 오른쪽 끝 */}
-        <button
-          type="button"
-          onClick={handleDownload}
-          title="Download colors as JSON"
-          disabled={colors.length === 0}
-          className="ml-auto flex items-center gap-[6px] h-[30px] px-[10px] mb-[3px] rounded-full text-white hover:bg-white/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <img src="icon-download.svg" width={24} height={24} alt="" />
-          <span className="text-[13px] font-regular whitespace-nowrap">Download</span>
+          <span className={`text-[13px] font-regular whitespace-nowrap ${isDarkMode ? 'text-[#666]' : 'text-[#eeeeee]'}`}>
+            {isDarkMode ? 'Darkmode' : 'Generate Darkmode'}
+          </span>
         </button>
       </div>
 
@@ -539,7 +526,7 @@ export default function App() {
         {renderBody()}
       </div>
 
-      {/* 선택된 색상 표시 (하단) */}
+      {/* 선택된 색상 표시 */}
       {selectedKey && selectedHex && (
         <div className="flex items-center gap-2 px-3 py-2 border-t border-[#ddd] bg-white">
           <div
@@ -556,6 +543,20 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {/* 하단 고정: Download 버튼 */}
+      <div className="shrink-0 bg-[#808085] flex items-center justify-center py-[12px]">
+        <button
+          type="button"
+          onClick={handleDownload}
+          title="Download colors as JSON"
+          disabled={colors.length === 0}
+          className="flex items-center gap-[4px] h-[32px] pl-[6px] pr-[10px] rounded-[20px] bg-transparent text-white shadow-[0px_3px_6px_0px_rgba(0,0,0,0.1)] transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <img src="icon-download.svg" width={24} height={24} alt="" />
+          <span className="text-[14px] font-normal whitespace-nowrap">Download Colors</span>
+        </button>
+      </div>
     </div>
   );
 }

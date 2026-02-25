@@ -70,7 +70,7 @@ export default function Toolbar({ onExtract, onReset, onPickActivate, searchQuer
         </div>
 
         {/* 버튼 그룹 */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0">
           {/* Scan */}
           <button
             type="button"
@@ -94,7 +94,7 @@ export default function Toolbar({ onExtract, onReset, onPickActivate, searchQuer
             }`}
           >
             <img src="icon-picker.svg" alt="" width={24} height={24} />
-            Select
+            Picker
           </button>
 
           {/* Reset */}
@@ -113,7 +113,7 @@ export default function Toolbar({ onExtract, onReset, onPickActivate, searchQuer
 
       {/* Row 2: 검색 + 카테고리 */}
       <div className="flex items-center gap-1.5 px-3 pb-3">
-        <div className="flex-1 h-8 bg-[#ddd] flex items-center pl-2 pr-1 min-w-0 rounded-[4px]">
+        <div className="flex-1 h-8 bg-[#ddd] flex items-center pl-2 pr-1 min-w-0 rounded-none">
           <input
             type="text"
             value={searchQuery}
@@ -133,7 +133,7 @@ export default function Toolbar({ onExtract, onReset, onPickActivate, searchQuer
           <select
             value={category}
             onChange={(e) => onCategoryChange(e.target.value as CategoryFilter)}
-            className="appearance-none h-8 w-[132px] bg-[#ddd] text-[#222] text-[12px] font-medium pl-2 pr-6 outline-none cursor-pointer rounded-[4px] border-0"
+            className="appearance-none h-8 w-[132px] bg-[#ddd] text-[#222] text-[12px] font-medium pl-2 pr-6 outline-none cursor-pointer rounded-none border-0"
           >
             {availableCategories.map((c) => (
               <option key={c.value} value={c.value}>{c.label}</option>
