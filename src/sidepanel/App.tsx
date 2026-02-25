@@ -551,7 +551,7 @@ export default function App() {
           onClick={handleDownload}
           title="Download colors as JSON"
           disabled={colors.length === 0}
-          className="flex items-center gap-[4px] h-[32px] pl-[6px] pr-[10px] rounded-[20px] bg-transparent text-white shadow-[0px_3px_6px_0px_rgba(0,0,0,0.1)] transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-[4px] h-[32px] pl-[6px] pr-[10px] rounded-[20px] bg-transparent text-white transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <img src="icon-download.svg" width={24} height={24} alt="" />
           <span className="text-[14px] font-normal whitespace-nowrap">Download Colors</span>
