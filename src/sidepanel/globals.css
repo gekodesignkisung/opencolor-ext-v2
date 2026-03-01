@@ -16,3 +16,7 @@ body {
 .cl-color-box {
   background-color: var(--cl-color, #000);
 }
+
+.cl-icon-white {
+  filter: brightness(0) invert(1);
+}

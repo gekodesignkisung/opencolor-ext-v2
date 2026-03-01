@@ -186,6 +186,7 @@ interface SheetMaps {
 
 const COLOR_PROPS_CSS = [
   'background-color', 'color', 'border-color', 'outline-color',
+  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
   'fill', 'stroke', 'text-decoration-color',
 ];
 
@@ -249,6 +250,89 @@ function buildSheetMaps(): SheetMaps {
   return { cssVarMap, sheetRuleMap };
 }
 
+// ─── 향상된 CSS 분석 (raw text 파싱 + CSS 변수 체인 해결) ─────────────────────
+
+async function fetchStyleSheetText(sheet: CSSStyleSheet): Promise<string> {
+  // linked stylesheet: background service worker를 통해 CORS-free fetch
+  if (sheet.href) {
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'FETCH_STYLESHEET', url: sheet.href });
+      if (res?.text) return res.text;
+    } catch {}
+  }
+  // inline <style>: cssRules로 fallback
+  try {
+    return Array.from(sheet.cssRules).map((r) => r.cssText).join('\n');
+  } catch {}
+  return '';
+}
+
+/**
+ * 모든 stylesheet 원문(raw text)을 파싱해
+ * CSS 변수 선언을 완전히 추출하고 var() 참조 체인을 해결한다.
+ *
+ * CSSOM buildSheetMaps()와 달리:
+ * - @theme / @layer / @media / @scope 블록 내부의 변수도 캡처
+ * - Tailwind v4 @theme 인라인 변수 포함
+ * - background service worker를 통해 외부 stylesheet 원문 획득 (CORS-free)
+ * - var(--a) → var(--b) → #hex 체인 완전 해소
+ */
+async function buildCssVarMap(): Promise<Map<string, string[]>> {
+  const cssVarMap        = new Map<string, string[]>();
+  const rawVarValues     = new Map<string, string>();  // varName → raw 선언값
+
+  // 1. <style> 태그 textContent 직접 수집 (CSSOM 우회, @theme 등 원문 그대로)
+  const texts: string[] = [];
+  document.querySelectorAll('style').forEach((el) => {
+    if (el.textContent) texts.push(el.textContent);
+  });
+
+  // 2. linked stylesheet 원문 fetch (localhost에서 cross-origin 없음)
+  const sheetResults = await Promise.allSettled(
+    Array.from(document.styleSheets).map(fetchStyleSheetText)
+  );
+  sheetResults.forEach((r) => {
+    if (r.status === 'fulfilled' && r.value) texts.push(r.value);
+  });
+
+  const fullText = texts.join('\n');
+
+  // 3. --var-name: value 선언 전체 추출 (모든 @rule 블록 포함)
+  const varDeclRe = /(--[\w-]+)\s*:\s*([^;}\n]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = varDeclRe.exec(fullText)) !== null) {
+    const name = m[1].trim();
+    const val  = m[2].trim();
+    if (!rawVarValues.has(name)) rawVarValues.set(name, val);
+  }
+
+  // 4. CSS 변수 체인 해결: --a: var(--b) → --b의 실제 색상값까지 재귀 추적
+  function resolveVar(name: string, seen = new Set<string>()): string | null {
+    if (seen.has(name)) return null;  // 순환 참조 방지
+    seen.add(name);
+    const raw =
+      rawVarValues.get(name) ??
+      getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    if (!raw) return null;
+    const varRef = raw.match(/var\(\s*(--[\w-]+)/);
+    if (varRef) return resolveVar(varRef[1], seen);
+    return raw;
+  }
+
+  // 5. 해결된 값을 parseColor → hex → cssVarMap에 등록
+  rawVarValues.forEach((_, name) => {
+    const resolved = resolveVar(name);
+    if (!resolved) return;
+    const parsed = parseColor(resolved);
+    if (!parsed) return;
+    const hex      = toHex(parsed[0], parsed[1], parsed[2]);
+    const existing = cssVarMap.get(hex) ?? [];
+    if (!existing.includes(name)) cssVarMap.set(hex, [...existing, name]);
+  });
+
+  return cssVarMap;
+}
+
 // ─── Tailwind 클래스 감지 ─────────────────────────────────────────────────────
 
 const TW_PROP_PREFIXES: Record<string, string[]> = {
@@ -291,6 +375,10 @@ const COLOR_PROP_DEFS: { prop: string; type: UsageType }[] = [
   { prop: 'background-color',      type: 'background' },
   { prop: 'color',                 type: 'text' },
   { prop: 'border-color',          type: 'border' },
+  { prop: 'border-top-color',      type: 'border' },
+  { prop: 'border-right-color',    type: 'border' },
+  { prop: 'border-bottom-color',   type: 'border' },
+  { prop: 'border-left-color',     type: 'border' },
   { prop: 'outline-color',         type: 'border' },
   { prop: 'text-decoration-color', type: 'text' },
   { prop: 'caret-color',           type: 'text' },   // 텍스트 입력 커서
@@ -305,12 +393,29 @@ const COLOR_PROP_DEFS: { prop: string; type: UsageType }[] = [
 // 접근 가능한 모든 Document (top + 동일 출처 iframe)
 function getAllDocuments(): Document[] {
   const docs: Document[] = [document];
-  document.querySelectorAll('iframe').forEach((iframe) => {
-    try {
-      const doc = (iframe as HTMLIFrameElement).contentDocument;
-      if (doc && doc !== document) docs.push(doc);
-    } catch {} // cross-origin
-  });
+  const visited = new Set<Document>();
+  visited.add(document);
+
+  function collectFromRoot(root: Document | ShadowRoot) {
+    root.querySelectorAll('*').forEach((el) => {
+      // Shadow DOM 내부도 재귀 탐색
+      if ((el as HTMLElement).shadowRoot) {
+        collectFromRoot((el as HTMLElement).shadowRoot!);
+      }
+      if (el.tagName === 'IFRAME') {
+        try {
+          const doc = (el as HTMLIFrameElement).contentDocument;
+          if (doc && !visited.has(doc)) {
+            visited.add(doc);
+            docs.push(doc);
+            collectFromRoot(doc); // 중첩 iframe도 탐색
+          }
+        } catch {} // cross-origin
+      }
+    });
+  }
+
+  collectFromRoot(document);
   return docs;
 }
 
@@ -339,8 +444,21 @@ function getAllElements(): HTMLElement[] {
   return result;
 }
 
-function extractColors(): ColorEntry[] {
-  const { cssVarMap, sheetRuleMap } = buildSheetMaps();
+function extractColors(overrideCssVarMap?: Map<string, string[]>): ColorEntry[] {
+  const { cssVarMap: csomCssVarMap, sheetRuleMap } = buildSheetMaps();
+
+  // DEV 모드에서 주입된 devCssVarMap과 CSSOM 맵을 병합 (dev 맵이 우선)
+  let cssVarMap = csomCssVarMap;
+  if (overrideCssVarMap) {
+    cssVarMap = new Map(csomCssVarMap);
+    overrideCssVarMap.forEach((vars, hex) => {
+      const existing = cssVarMap.get(hex) ?? [];
+      const merged   = [...new Set([...vars, ...existing])];
+      cssVarMap.set(hex, merged);
+    });
+  }
+
+  lastCssVarMap = cssVarMap; // replaceColor에서 CSS 변수 직접 수정에 사용
   // 키: hex → 동일 색상은 용도(BG/TXT/BD)와 무관하게 하나의 카드로 합침
   const colorMap = new Map<string, ColorEntry>();
 
@@ -470,6 +588,31 @@ function extractColors(): ColorEntry[] {
     }
   });
 
+  // ─── SVG 그라디언트 stop 색상 추출 ─────────────────────────────────────
+  // <linearGradient>/<radialGradient> 안의 <stop stop-color="..."> 는
+  // getAllElements() 순회 시 getComputedStyle('fill') 로 잡히지 않으므로 별도 처리
+  getAllDocuments().forEach((doc) => {
+    doc.querySelectorAll<SVGStopElement>('linearGradient stop, radialGradient stop').forEach((stop, idx) => {
+      // stop-color 속성 또는 스타일 우선 (presentation attribute fallback)
+      const win2 = stop.ownerDocument.defaultView ?? window;
+      const cs   = win2.getComputedStyle(stop);
+      const raw  = cs.getPropertyValue('stop-color').trim()
+                || stop.getAttribute('stop-color')
+                || '';
+      if (!raw || isTransparent(raw)) return;
+      const parsed = parseColor(raw);
+      if (!parsed) return;
+      const [r, g, b, a] = parsed;
+      const stopOpacityStr = cs.getPropertyValue('stop-opacity').trim()
+                          || stop.getAttribute('stop-opacity')
+                          || '1';
+      const stopAlpha = a * parseFloat(stopOpacityStr);
+      if (stopAlpha === 0) return;
+      const gradientId = stop.closest('[id]')?.id ?? `gradient-${idx}`;
+      addToMap(toHex(r, g, b), raw, 'other', stopAlpha, 'stylesheet', `svg-stop-${gradientId}-${idx}`);
+    });
+  });
+
   return Array.from(colorMap.values()).sort((a, b) => b.count - a.count);
 }
 
@@ -570,9 +713,12 @@ function hidePagePicker(): void {
   document.getElementById(PAGE_PICKER_OVERLAY_ID)?.remove();
 }
 
-function showPagePicker(fromHex: string, cx: number, cy: number): void {
+function showPagePicker(fromHex: string, cx: number, cy: number, overrideCssVarMap?: Map<string, string[]>): void {
+  const pickMap = overrideCssVarMap ?? lastCssVarMap;
   hidePagePicker();
   hideHoverMenu();
+  // 사이드패널 카드 피커 닫기
+  try { chrome.runtime.sendMessage({ type: 'CLOSE_CARD_PICKER' }, () => { void chrome.runtime.lastError; }); } catch (_) {}
 
   // 배경 오버레이
   const overlay = document.createElement('div');
@@ -713,7 +859,7 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
 
   function syncUI() {
     const hex = _hsvToHex(pH, pS, pV);
-    if (hex !== currentHex) { replaceColor(currentHex, hex); currentHex = hex; }
+    if (hex !== currentHex) { replaceColor(currentHex, hex, pickMap); currentHex = hex; }
     palSat.style.background = `linear-gradient(to right,hsl(${pH},100%,100%),hsl(${pH},100%,50%))`;
     palCur.style.left = pS + '%';
     palCur.style.top  = (100 - pV) + '%';
@@ -838,7 +984,7 @@ function showPagePicker(fromHex: string, cx: number, cy: number): void {
   }
   function doCancel() {
     cleanup();
-    if (currentHex !== originalHex) replaceColor(currentHex, originalHex);
+    if (currentHex !== originalHex) replaceColor(currentHex, originalHex, pickMap);
     hidePagePicker();
   }
   pickerCancelFn = doCancel;
@@ -960,7 +1106,7 @@ function showColorSelectMenu(hexList: string[], el: HTMLElement, cx: number, cy:
     hideHoverMenu();
     try { chrome.storage.local.set({ ocPicked: { hexList: [hex], ts: Date.now() } }); } catch (_) {}
     const r2 = el.getBoundingClientRect();
-    showPagePicker(hex, r2.left + r2.width / 2, r2.top + r2.height / 2);
+    showPagePicker(hex, r2.left + r2.width / 2, r2.top + r2.height / 2, lastPickCssVarMap);
   });
 }
 
@@ -976,6 +1122,22 @@ function isColorPropVisible(cs: CSSStyleDeclaration, prop: string): boolean {
     if (!style || style === 'none' || style === 'hidden') return false;
     const width = cs.getPropertyValue('border-width').trim();
     return width !== '0px';
+  }
+  if (prop === 'border-top-color') {
+    return cs.getPropertyValue('border-top-style').trim() !== 'none'
+      && cs.getPropertyValue('border-top-width').trim() !== '0px';
+  }
+  if (prop === 'border-right-color') {
+    return cs.getPropertyValue('border-right-style').trim() !== 'none'
+      && cs.getPropertyValue('border-right-width').trim() !== '0px';
+  }
+  if (prop === 'border-bottom-color') {
+    return cs.getPropertyValue('border-bottom-style').trim() !== 'none'
+      && cs.getPropertyValue('border-bottom-width').trim() !== '0px';
+  }
+  if (prop === 'border-left-color') {
+    return cs.getPropertyValue('border-left-style').trim() !== 'none'
+      && cs.getPropertyValue('border-left-width').trim() !== '0px';
   }
   return true;
 }
@@ -999,60 +1161,66 @@ let pendingPickerEl: HTMLElement | null = null; // 클릭한 요소
 let pendingPickerX = 0;
 let pendingPickerY = 0;
 
+// Pick 모드 전용 색상 수집
+// SVG 요소: fill/stroke만 (color는 상속값이므로 제외)
+// HTML 요소: 시각적으로 의미있는 속성만 (caret/accent/text-decoration 제외)
+const PICK_HTML_PROPS = [
+  'background-color', 'color',
+  'border-color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+  'outline-color',
+];
+const PICK_SVG_PROPS = ['fill', 'stroke'];
 
-function onPickHover(e: MouseEvent): void {
-  // 피커 또는 선택 메뉴가 열려 있으면 outline 잠금
-  if (document.getElementById(PAGE_PICKER_ID)) return;
-  if (document.getElementById(HOVER_MENU_ID)) return;
-  const el = e.target as HTMLElement;
-  const doc = el.ownerDocument;
-  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((h) => h.classList.remove(PICK_HOVER_CLASS));
-  el.classList.add(PICK_HOVER_CLASS);
+// Dev mode: pick 시 요소에 직접 매칭된 CSS 규칙에서 var() 참조를 수집
+// 전역 lastCssVarMap은 "동일 hex를 쓰는 모든 변수"를 포함하지만,
+// 이 함수는 "이 요소의 이 속성에 실제로 선언된 변수"만 반환한다.
+function getElementCssVarHints(el: Element): Map<string, string> {
+  const result = new Map<string, string>();
+  const win = el.ownerDocument.defaultView ?? window;
+  const rootCs = win.getComputedStyle(document.documentElement);
+  const allPickProps = [...PICK_HTML_PROPS, ...PICK_SVG_PROPS];
+
+  Array.from(document.styleSheets).forEach((sheet) => {
+    try {
+      Array.from(sheet.cssRules || []).forEach((rule) => {
+        if (!(rule instanceof CSSStyleRule)) return;
+        try { if (!el.matches(rule.selectorText)) return; } catch { return; }
+        const style = rule.style;
+        for (const prop of allPickProps) {
+          const val = style.getPropertyValue(prop).trim();
+          if (!val) continue;
+          const varMatch = val.match(/var\(\s*(--[\w-]+)/);
+          if (!varMatch) continue;
+          const varName = varMatch[1];
+          // CSS 변수 체인 1단계 해소 (var(--a) → var(--b) → #hex)
+          let resolved = rootCs.getPropertyValue(varName).trim();
+          if (/var\(--/.test(resolved)) {
+            const m2 = resolved.match(/var\(\s*(--[\w-]+)/);
+            if (m2) resolved = rootCs.getPropertyValue(m2[1]).trim();
+          }
+          const parsed = parseColor(resolved);
+          if (!parsed) continue;
+          const h = toHex(parsed[0], parsed[1], parsed[2]);
+          if (!result.has(h)) result.set(h, varName);
+        }
+      });
+    } catch { /* cross-origin */ }
+  });
+  return result;
 }
 
-// pointerdown: 이벤트 차단 + 클릭 요소의 hex/좌표 저장
-function onPickDown(e: Event): void {
-  // 피커 내부 클릭은 통과
-  if (document.getElementById(PAGE_PICKER_ID)) {
-    if (!isPickerTarget(e)) {
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      pickerCancelFn?.();
-      pendingPickerHexList = [];
-    }
-    return;
-  }
+// Pick 시 사용되는 정밀 CSS 변수 맵 (요소 매칭 기반 → collectPickColors 호출 시 갱신)
+let lastPickCssVarMap: Map<string, string[]> = new Map();
 
-  // 커러 선택 메뉴가 열려 있음
-  if (document.getElementById(HOVER_MENU_ID)) {
-    if (isHoverMenuTarget(e)) {
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      return;
-    }
-    // 메뉴 외부 클릭: 메뉴를 닫고 클릭한 요소 처리를 계속 진행 (return 안 함)
-    hideHoverMenu();
-  }
-
-  const target = e.target;
-  if (!(target instanceof HTMLElement)) return;
-  if (target.tagName === 'IFRAME') return;
-
-  e.preventDefault();
-  e.stopPropagation();
-  e.stopImmediatePropagation();
-
-  const el = target;
-  pendingPickerEl = el;
+function collectPickColors(el: Element): string[] {
   const win = el.ownerDocument.defaultView ?? window;
-  const pe = e as PointerEvent;
-  pendingPickerX = pe.clientX;
-  pendingPickerY = pe.clientY;
-
-  // 클릭한 요소의 COLOR_PROP_DEFS 전체 속성에서 비투명 색상 수집 (중복 제거)
-  // 호버 점선 outline 제거 후 스타일 수집 (hover outline 색상 제외)
-  el.classList.remove(PICK_HOVER_CLASS);
   const cs = win.getComputedStyle(el);
+  // SVG 그래픽 요소(rect, path, circle...)는 fill/stroke만 수집
+  const isSvgShape = el instanceof SVGElement && el.tagName.toLowerCase() !== 'svg';
+  const props = isSvgShape ? PICK_SVG_PROPS : PICK_HTML_PROPS;
   const hexList: string[] = [];
-  for (const { prop } of COLOR_PROP_DEFS) {
+
+  for (const prop of props) {
     if (!isColorPropVisible(cs, prop)) continue;
     const raw = cs.getPropertyValue(prop).trim();
     if (!raw || isTransparent(raw)) continue;
@@ -1062,11 +1230,11 @@ function onPickDown(e: Event): void {
     if (!hexList.includes(h)) hexList.push(h);
   }
 
-  // 모두 투명이면 부모 background-color fallback
+  // 색상 없으면 가장 가까운 불투명 부모 background-color fallback
   if (hexList.length === 0) {
     let parent = el.parentElement;
     while (parent) {
-      const raw = win.getComputedStyle(parent).getPropertyValue('background-color').trim();
+      const raw = (parent.ownerDocument.defaultView ?? window).getComputedStyle(parent).getPropertyValue('background-color').trim();
       if (!isTransparent(raw)) {
         const parsed = parseColor(raw);
         if (parsed) hexList.push(toHex(parsed[0], parsed[1], parsed[2]));
@@ -1077,13 +1245,135 @@ function onPickDown(e: Event): void {
   }
 
   if (hexList.length === 0) hexList.push('#000000');
-  pendingPickerHexList = hexList;
+
+  // 요소 매칭 규칙으로 정밀한 CSS 변수 맵 구성
+  // → 같은 hex를 공유하는 여러 변수 중 이 요소에 직접 적용된 변수만 사용
+  lastPickCssVarMap = new Map(lastCssVarMap);
+  getElementCssVarHints(el).forEach((varName, hex) => {
+    lastPickCssVarMap.set(hex, [varName]);
+  });
+
+  return hexList;
 }
 
-// pointerup: 요소 선택 → inset 테두리 표시 + 사이드패널 카드 하이라이트
+
+function onPickHover(e: MouseEvent): void {
+  // 피커 또는 선택 메뉴가 열려 있으면 outline 잠금
+  if (document.getElementById(PAGE_PICKER_ID)) return;
+  if (document.getElementById(HOVER_MENU_ID)) return;
+  const rawTarget = e.target as Element;
+  // SVGElement는 CSS outline이 표시되지 않으므로 가장 가까운 HTMLElement 조상 사용
+  let el: HTMLElement;
+  if (rawTarget instanceof HTMLElement) {
+    el = rawTarget;
+  } else {
+    let parent = rawTarget.parentElement;
+    while (parent && !(parent instanceof HTMLElement)) parent = parent.parentElement;
+    el = parent ?? document.body;
+  }
+  const doc = el.ownerDocument;
+  doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((h) => h.classList.remove(PICK_HOVER_CLASS));
+  el.classList.add(PICK_HOVER_CLASS);
+}
+
+// pointerdown: 이벤트 차단 + 클릭 요소의 hex/좌표 저장
+function onPickDown(e: Event): void {
+  // 피커 내부 클릭은 통과
+  if (document.getElementById(PAGE_PICKER_ID)) {
+    if (isPickerTarget(e)) return;
+    // 피커 외부 클릭: 현재 피커 취소 후 클릭한 요소로 계속 진행
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    pickerCancelFn?.();
+    pendingPickerHexList = [];
+    // 오버레이가 클릭을 가로챘으므로 실제 요소를 찾아 처리
+    const pe0 = e as PointerEvent;
+    const realTarget = document.elementFromPoint(pe0.clientX, pe0.clientY);
+    if (!realTarget || realTarget === document.body || realTarget === document.documentElement) return;
+    realTarget.ownerDocument.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((h) => h.classList.remove(PICK_HOVER_CLASS));
+    pendingPickerEl = realTarget as HTMLElement;
+    pendingPickerHexList = collectPickColors(realTarget);
+    pendingPickerX = pe0.clientX;
+    pendingPickerY = pe0.clientY;
+    return;
+  }
+
+  // 커러 선택 메뉴가 열려 있음
+  if (document.getElementById(HOVER_MENU_ID)) {
+    if (isHoverMenuTarget(e)) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      return;
+    }
+    // 메뉴 외부 클릭: 메뉴를 닫고 클릭한 요소 처리를 계속 진행
+    hideHoverMenu();
+    // 오버레이(pointer-events:auto)가 클릭을 가로챘으므로 실제 아래 엘리먼트를 찾아 target을 교체
+    const pe2 = e as PointerEvent;
+    const realEl = document.elementFromPoint(pe2.clientX, pe2.clientY);
+    if (realEl && realEl !== document.body && realEl !== document.documentElement) {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      realEl.ownerDocument.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((h) => h.classList.remove(PICK_HOVER_CLASS));
+      pendingPickerEl = realEl as HTMLElement;
+      pendingPickerHexList = collectPickColors(realEl);
+      pendingPickerX = pe2.clientX;
+      pendingPickerY = pe2.clientY;
+      return;
+    }
+    // 실제 엘리먼트 없음(빈 공간 클릭): 처리 중단
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    pendingPickerHexList = [];
+    return;
+  }
+
+  const target = e.target;
+  if (!(target instanceof Element)) return;
+  if ((target as Element).tagName === 'IFRAME') return;
+
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+
+  const el = target as HTMLElement;
+  const pe = e as PointerEvent;
+  pendingPickerEl = el;
+  pendingPickerX = pe.clientX;
+  pendingPickerY = pe.clientY;
+
+  // hover class 제거 (SVG일 경우 HTML 부모에 붙어 있으므로 doc 전체에서 제거)
+  el.ownerDocument.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((h) => h.classList.remove(PICK_HOVER_CLASS));
+  pendingPickerHexList = collectPickColors(el);
+}
+
+// pointerup: 요소 선택 → 사이드패널 카드 하이라이트 + 컬러 피커 오픈
 function onPickUp(e: Event): void {
   if (isHoverMenuTarget(e)) return;
-  if (pendingPickerHexList.length === 0) return;
+  if (isPickerTarget(e)) return;
+  if (!pickModeActive) return;
+
+  const pe = e as PointerEvent;
+  const upX = pe.clientX;
+  const upY = pe.clientY;
+
+  // onPickDown이 차단됐거나 좌표가 없을 때 pointerup에서 직접 수집 (fallback)
+  if (pendingPickerHexList.length === 0) {
+    const realEl = document.elementFromPoint(upX, upY);
+    if (!realEl || realEl === document.body || realEl === document.documentElement) return;
+    // 피커/호버메뉴 자체 요소는 무시
+    const pickerHost = document.getElementById(PAGE_PICKER_ID);
+    const menuHost   = document.getElementById(HOVER_MENU_ID);
+    if (pickerHost?.contains(realEl) || menuHost?.contains(realEl)) return;
+
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+
+    const el2 = realEl as HTMLElement;
+    const hl2 = collectPickColors(realEl);
+    try { chrome.storage.local.set({ ocPicked: { hexList: hl2, ts: Date.now() } }); } catch (_) {}
+    if (hl2.length === 1) {
+      const r2 = el2.getBoundingClientRect();
+      showPagePicker(hl2[0], r2.left + r2.width / 2, r2.top + r2.height / 2, lastPickCssVarMap);
+    } else {
+      showColorSelectMenu(hl2, el2, upX, upY);
+    }
+    return;
+  }
 
   e.preventDefault();
   e.stopPropagation();
@@ -1103,12 +1393,14 @@ function onPickUp(e: Event): void {
   if (hexList.length === 1) {
     if (el) {
       const r = el.getBoundingClientRect();
-      showPagePicker(hexList[0], r.left + r.width / 2, r.top + r.height / 2);
+      showPagePicker(hexList[0], r.left + r.width / 2, r.top + r.height / 2, lastPickCssVarMap);
     } else {
-      showPagePicker(hexList[0], cx, cy);
+      showPagePicker(hexList[0], cx, cy, lastPickCssVarMap);
     }
   } else if (el) {
     showColorSelectMenu(hexList, el, cx, cy);
+  } else {
+    showPagePicker(hexList[0], cx, cy, lastPickCssVarMap);
   }
 }
 
@@ -1196,6 +1488,8 @@ function disablePickMode(): void {
 
 // 원본 인라인 스타일 추적: 처음 override 하기 전 값을 저장
 const originalStyleMap = new Map<HTMLElement, Map<string, string | null>>();
+// 마지막으로 빌드된 cssVarMap 캐시 (replaceColor에서 CSS 변수 직접 수정에 사용)
+let lastCssVarMap = new Map<string, string[]>();
 
 function saveOriginalStyle(el: HTMLElement, prop: string): void {
   if (!originalStyleMap.has(el)) originalStyleMap.set(el, new Map());
@@ -1206,7 +1500,66 @@ function saveOriginalStyle(el: HTMLElement, prop: string): void {
   }
 }
 
-function replaceColor(fromHex: string, toHexVal: string): void {
+// 원본 CSS 변수 값 추적
+const originalCssVarMap = new Map<string, string>();
+
+function replaceCssVar(varName: string, toHexVal: string): void {
+  const r = parseInt(toHexVal.slice(1, 3), 16);
+  const g = parseInt(toHexVal.slice(3, 5), 16);
+  const b = parseInt(toHexVal.slice(5, 7), 16);
+  const newVal = `rgb(${r},${g},${b})`;
+
+  // 원본 값 저장 (최초 1회만)
+  if (!originalCssVarMap.has(varName)) {
+    const originalVal = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    originalCssVarMap.set(varName, originalVal);
+  }
+
+  // :root에 변수 설정
+  document.documentElement.style.setProperty(varName, newVal);
+
+  // 스코프 CSS 변수 처리: :root 이외의 선택자에 변수가 선언된 경우
+  // 해당 요소에 직접 override해야 :root보다 높은 우선순위가 유지됨
+  Array.from(document.styleSheets).forEach((sheet) => {
+    try {
+      Array.from(sheet.cssRules || []).forEach((rule) => {
+        if (!(rule instanceof CSSStyleRule)) return;
+        const declaredVal = rule.style.getPropertyValue(varName).trim();
+        if (!declaredVal) return;
+        // :root, html 은 이미 위에서 처리
+        const sel = rule.selectorText;
+        if (sel === ':root' || sel === 'html') return;
+        try {
+          document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
+            if (el === document.documentElement) return; // :root는 originalCssVarMap으로 처리
+            // originalStyleMap 에 저장 → resetAllColors 시 자동 복원
+            saveOriginalStyle(el, varName);
+            el.style.setProperty(varName, newVal);
+          });
+        } catch { /* 잘못된 selector 무시 */ }
+      });
+    } catch { /* cross-origin */ }
+  });
+
+  // Shadow root에서 변수를 선언한 경우도 처리
+  getAllElements().forEach((el) => {
+    if (el.shadowRoot) {
+      const hostComputed = getComputedStyle(el);
+      const currentVal = hostComputed.getPropertyValue(varName).trim();
+      if (currentVal) {
+        (el as HTMLElement).style.setProperty(varName, newVal);
+      }
+    }
+  });
+}
+
+function replaceColor(fromHex: string, toHexVal: string, cssVarMap: Map<string, string[]> = lastCssVarMap): void {
+  // CSS 변수로 관리되는 색상이면 변수 직접 수정 (더 효율적이고 정확함)
+  const cssVars = cssVarMap.get(fromHex);
+  if (cssVars && cssVars.length > 0) {
+    cssVars.forEach((varName) => replaceCssVar(varName, toHexVal));
+    // CSS 변수로 처리된 경우에도 CSS 변수를 사용하지 않는 동일 색상 요소는 인라인으로 처리
+  }
   const r = parseInt(toHexVal.slice(1, 3), 16);
   const g = parseInt(toHexVal.slice(3, 5), 16);
   const b = parseInt(toHexVal.slice(5, 7), 16);
@@ -1232,6 +1585,7 @@ function replaceColor(fromHex: string, toHexVal: string): void {
 }
 
 function resetAllColors(): void {
+  // 인라인 스타일 먼저 복원 (스코프 CSS 변수 포함)
   originalStyleMap.forEach((propMap, el) => {
     propMap.forEach((originalValue, prop) => {
       if (originalValue === null || originalValue === '') {
@@ -1242,6 +1596,16 @@ function resetAllColors(): void {
     });
   });
   originalStyleMap.clear();
+
+  // CSS 변수(:root)는 나중에 복원 → 스코프 처리된 html 요소 실수 덮어쓰기 방지
+  originalCssVarMap.forEach((originalVal, varName) => {
+    if (originalVal) {
+      document.documentElement.style.setProperty(varName, originalVal);
+    } else {
+      document.documentElement.style.removeProperty(varName);
+    }
+  });
+  originalCssVarMap.clear();
 }
 
 // ─── 스크롤 후 색상 추출 (lazy-loading SPA 대응) ─────────────────────────────
@@ -1301,7 +1665,32 @@ async function scrollAndExtract(): Promise<ColorEntry[]> {
   // 3. 최종 안정화
   await waitForDomStable(500, 2000);
 
-  return extractColors();
+  // raw CSS 파싱 + 변수 체인 해결로 완전한 추출
+  const cssVarMap = await buildCssVarMap();
+  const colors    = extractColors(cssVarMap);
+
+  // CSS 변수로 선언됐지만 현재 DOM 요소에 사용된 카드가 없는 색상도 추가
+  // (디자인 토큰 중 현재 화면에 렌더링되지 않은 색상 포함)
+  cssVarMap.forEach((vars, hex) => {
+    if (colors.some((c) => c.hex === hex)) return;
+    colors.push({
+      key:            hex,
+      hex,
+      initialHex:     hex,
+      original:       hex,
+      usageTypes:     ['other'],
+      usages:         [],
+      count:          0,
+      opacity:        1,
+      sources:        ['css-var'],
+      cssVarNames:    vars,
+      tailwindClasses: [],
+      selectorClasses: [],
+      devOnly:        true,
+    });
+  });
+
+  return colors.sort((a, b) => b.count - a.count);
 }
 
 // ─── 메시지 리스너 ───────────────────────────────────────────────────────────
@@ -1349,6 +1738,7 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
       sendResponse({ ok: true });
       break;
     case 'RESET_ALL': resetAllColors(); sendResponse({ ok: true }); break;
+    case 'HIDE_PAGE_PICKER': hidePagePicker(); sendResponse({ ok: true }); break;
   }
   return true;
   } catch (_) { return false; /* extension context invalidated */ }

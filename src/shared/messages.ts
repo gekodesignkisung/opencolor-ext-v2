@@ -11,11 +11,17 @@ export type MessageToContent =
   | { type: 'REPLACE_COLOR'; from: string; to: string }
   | { type: 'REPLACE_COLORS_BATCH'; pairs: Array<{ from: string; to: string }> }
   | { type: 'RESET_ALL' }
-  | { type: 'RELOAD_TAB' };
+  | { type: 'RELOAD_TAB' }
+  | { type: 'HIDE_PAGE_PICKER' };
+
+// Content Script → Background (direct — stylesheet fetch 우회용)
+export type MessageToBackground =
+  | { type: 'FETCH_STYLESHEET'; url: string };
 
 // Content Script → Side Panel (via background)
 export type MessageFromContent =
   | { type: 'COLORS_EXTRACTED'; colors: ColorEntry[] }
   | { type: 'ELEMENT_PICKED'; elementId: string; hexList: string[]; subtreeIds: string[] }
   | { type: 'COLOR_CHANGED'; from: string; to: string }
-  | { type: 'OPEN_PICKER'; fromHex: string };
+  | { type: 'OPEN_PICKER'; fromHex: string }
+  | { type: 'CLOSE_CARD_PICKER' };

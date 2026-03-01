@@ -1,11 +1,58 @@
 import { create } from 'zustand';
 import type { ColorEntry, Mode } from '../../shared/types';
 
+// 저장 키
+const REPLACEMENTS_KEY = 'ocReplacements';
+
+// chrome.storage.local 기반 맵 유지 (비동기, 실패 무시)
+async function persistReplacement(oldHex: string, newHex: string): Promise<void> {
+  try {
+    const data = await new Promise<Record<string, unknown>>((resolve) =>
+      chrome.storage.local.get(REPLACEMENTS_KEY, resolve)
+    );
+    const map: Record<string, string> = (data[REPLACEMENTS_KEY] as Record<string, string>) || {};
+
+    // 원본 키 결정:
+    let origKey: string | undefined;
+    const lowOld = oldHex.toLowerCase();
+    // 직접 키로 존재
+    origKey = Object.keys(map).find((k) => k.toLowerCase() === lowOld);
+    if (!origKey) {
+      // 또는 값이 oldHex인 경우
+      origKey = Object.keys(map).find((k) => map[k].toLowerCase() === lowOld);
+    }
+    if (!origKey) origKey = oldHex; // 아직 매핑 없는 경우
+
+    // 새 값이 원본과 같다면 엔트리 제거
+    if (newHex.toLowerCase() === origKey.toLowerCase()) {
+      delete map[origKey];
+    } else {
+      map[origKey] = newHex;
+    }
+
+    await new Promise<void>((resolve) =>
+      chrome.storage.local.set({ [REPLACEMENTS_KEY]: map }, () => resolve())
+    );
+  } catch {
+    // storage 접근 실패는 무시
+  }
+}
+
+async function clearReplacements(): Promise<void> {
+  try {
+    await new Promise<void>((resolve) =>
+      chrome.storage.local.remove(REPLACEMENTS_KEY, () => resolve())
+    );
+  } catch {}
+}
+
+
 interface ColorState {
   colors: ColorEntry[];
   selectedKey: string | null; // hex (카드 key)
   pickerKey: string | null;   // 이 key를 가진 카드의 피커를 자동으로 열기
   pickedKeys: string[];       // pick 모드에서 클릭한 요소의 전체 색상 키 목록
+  closePickerSignal: number;  // 증가할 때마다 열린 카드 피커 모두 닫기
   mode: Mode;
   isLoading: boolean;
 
@@ -14,6 +61,7 @@ interface ColorState {
   setSelectedKey: (key: string | null) => void;
   setPickerKey: (key: string | null) => void;
   setPickedKeys: (keys: string[]) => void;
+  triggerClosePicker: () => void;
   setMode: (mode: Mode) => void;
   setLoading: (loading: boolean) => void;
   setIsDarkMode: (v: boolean) => void;
@@ -26,6 +74,7 @@ export const useColorStore = create<ColorState>((set) => ({
   selectedKey: null,
   pickerKey: null,
   pickedKeys: [],
+  closePickerSignal: 0,
   mode: 'view',
   isLoading: false,
   isDarkMode: false,
@@ -39,6 +88,7 @@ export const useColorStore = create<ColorState>((set) => ({
   setSelectedKey: (key) => set({ selectedKey: key }),
   setPickerKey: (key) => set({ pickerKey: key }),
   setPickedKeys: (keys) => set({ pickedKeys: keys }),
+  triggerClosePicker: () => set((s) => ({ closePickerSignal: s.closePickerSignal + 1 })),
   setMode: (mode) => set((state) => ({
     mode,
     pickedKeys: mode === 'view' ? [] : state.pickedKeys, // view로 돌아올 때만 초기화
@@ -52,6 +102,8 @@ export const useColorStore = create<ColorState>((set) => ({
       ),
       selectedKey: null,
     }));
+    // 모든 사용자 매핑 제거
+    clearReplacements().catch(() => {});
   },
   updateColorHex: (oldHex, newHex) =>
     set((state) => {
@@ -85,6 +137,10 @@ export const useColorStore = create<ColorState>((set) => ({
       const newPickedKeys = state.pickedKeys.map((k) =>
         k === oldHex ? newHex : k
       );
+
+      // persist mapping asynchronously
+      persistReplacement(oldHex, newHex).catch(() => {});
+
       return {
         colors: merged,
         pickedKeys: newPickedKeys,

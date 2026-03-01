@@ -37,7 +37,7 @@ function sendToContent(message: object) {
 }
 
 export default function ColorCard({ entry }: Props) {
-  const { pickerKey, setPickerKey, updateColorHex, pickedKeys } = useColorStore();
+  const { pickerKey, setPickerKey, updateColorHex, pickedKeys, closePickerSignal } = useColorStore();
   const [showPicker, setShowPicker] = useState(false);
   const [editingHex, setEditingHex] = useState(false);
   const [hexInput, setHexInput] = useState(entry.hex);
@@ -80,6 +80,15 @@ export default function ColorCard({ entry }: Props) {
     }
   }, [pickerKey, entry.key, entry.hex, setPickerKey]);
 
+  // 페이지 피커가 열릴 때 카드 피커 닫기
+  const closePickerSignalRef = useRef(closePickerSignal);
+  useEffect(() => {
+    if (closePickerSignal !== closePickerSignalRef.current) {
+      closePickerSignalRef.current = closePickerSignal;
+      setShowPicker(false);
+    }
+  }, [closePickerSignal]);
+
   // 수정 여부 (initialHex와 현재값이 다를 때)
   const isModified = entry.initialHex !== entry.hex;
 
@@ -94,9 +103,10 @@ export default function ColorCard({ entry }: Props) {
   function handleColorBoxClick(e: React.MouseEvent) {
     e.stopPropagation();
     if (!showPicker) {
-      // 피커 열기: 원본 hex 기록
+      // 피커 열기: 원본 hex 기록 + 페이지 피커 닫기
       originalHexRef.current = entry.hex;
       setLocalHex(entry.hex);
+      sendToContent({ type: 'HIDE_PAGE_PICKER' });
     }
     setShowPicker((v) => !v);
   }
@@ -204,10 +214,15 @@ export default function ColorCard({ entry }: Props) {
         onClick={handleInfoAreaClick}
       >
         {/* 첫 줄: 이름 (cssVar / TW 클래스 / 셀렉터) */}
-        <div className="flex flex-wrap gap-x-2 gap-y-1 leading-[110%] -mt-[4px]">
-          {metaTags.length > 0 ? metaTags.map((tag) => (
-            <span key={tag} className="font-semibold text-[12px] text-[#333] break-all" title={tag}>{tag}</span>
-          )) : (
+        <div className="overflow-hidden leading-[110%] -mt-[4px]">
+          {metaTags.length > 0 ? (
+            <span
+              className="font-semibold text-[12px] text-[#333] truncate block"
+              title={metaTags.join('  ')}
+            >
+              {metaTags.join('  ')}
+            </span>
+          ) : (
             <span className="font-semibold text-[12px] text-[#333] leading-[110%]">{entry.hex.toUpperCase()}</span>
           )}
         </div>
@@ -257,6 +272,11 @@ export default function ColorCard({ entry }: Props) {
           {/* 배지 그룹 */}
           <div className="flex items-center gap-1 shrink-0">
 
+            {/* 사용 횟수 (border만) — 가장 왼쪽 */}
+            <span className="text-[10px] font-medium px-1 py-[1px] rounded-[3px] border border-[#ccc] text-[#333]">
+              {entry.count}
+            </span>
+
             {/* 사용 유형 배지 */}
             {entry.usageTypes.map((t) => (
               <span
@@ -267,18 +287,22 @@ export default function ColorCard({ entry }: Props) {
               </span>
             ))}
 
-            {/* 사용 횟수 (border만) */}
-            <span className="text-[10px] font-medium px-1 py-[1px] rounded-[3px] border border-[#ccc] text-[#333] ml-[10px]">
-              {entry.count}
-            </span>
-
             {/* 소스 배지 — 가장 오른쪽 */}
-            <span
-              className="text-[10px] font-medium px-1 py-[2px] rounded-[3px] text-[#333]"
-              style={{ backgroundColor: badge.bg }}
-            >
-              {badge.label}
-            </span>
+            {entry.devOnly ? (
+              <span
+                className="text-[10px] font-medium px-1 py-[2px] rounded-[3px] text-white bg-[#999]"
+                title="CSS token (not rendered on page)"
+              >
+                Token
+              </span>
+            ) : (
+              <span
+                className="text-[10px] font-medium px-1 py-[2px] rounded-[3px] text-[#333]"
+                style={{ backgroundColor: badge.bg }}
+              >
+                {badge.label}
+              </span>
+            )}
           </div>
         </div>
       </div>

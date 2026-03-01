@@ -25,4 +25,6 @@ export interface ColorEntry {
   cssVarNames: string[];      // 고유 CSS 변수명 목록
   tailwindClasses: string[];  // 고유 Tailwind 클래스 목록
   selectorClasses: string[];  // 고유 stylesheet 클래스 목록
+  // DEV 모드에서 raw CSS 맵으로만 채워진 카드(화면에 렌더링되지 않은 토큰 등)
+  devOnly?: boolean;
 }

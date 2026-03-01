@@ -3,6 +3,7 @@ import { useColorStore } from './store/colorStore';
 import Toolbar from './components/Toolbar';
 import type { CategoryFilter } from './components/Toolbar';
 import ColorCard from './components/ColorCard';
+import ReviewPanel from './components/ReviewPanel';
 import type { ColorEntry, ColorSource, UsageType } from '../shared/types';
 import type { MessageFromContent } from '../shared/messages';
 
@@ -115,10 +116,21 @@ const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }>
 const USAGE_PRIORITY: UsageType[] = ['background', 'text', 'border', 'other'];
 
 export default function App() {
-  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys, isDarkMode, setIsDarkMode, resetAllToInitial } = useColorStore();
+  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys, isDarkMode, setIsDarkMode, resetAllToInitial, triggerClosePicker } = useColorStore();
+  const [activeTab, setActiveTab] = useState<'colors' | 'review'>('colors');
+  const [reviewSubTab, setReviewSubTab] = useState<'color' | 'design'>('color');
+  const [currentUrl, setCurrentUrl] = useState('');
   const [error, setError] = useState<ErrorType>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [isLocalhost, setIsLocalhost] = useState(false);
+  const [isDarkModeLoading, setIsDarkModeLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('');
+  const [colorsPendingRefresh, setColorsPendingRefresh] = useState(false);
+  const [reviewPendingRefresh, setReviewPendingRefresh] = useState(false);
+  const [scanDimmed, setScanDimmed] = useState(false);
+  const [darkModeGenerated, setDarkModeGenerated] = useState(false);
+  const lastScannedUrlRef = useRef<string>('');
   const [showPickToast, setShowPickToast] = useState(false);
   const [pickToastVisible, setPickToastVisible] = useState(false);
   const pickToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -136,49 +148,59 @@ export default function App() {
   }, []);
 
   const handleDarkModeToggle = useCallback(async () => {
-    if (isDarkMode) {
-      // 다크모드 해제: 펜이지 상태 리셋 후 스토어 동기화
-      await sendToContent({ type: 'RESET_ALL' }, 5000);
-      resetAllToInitial();
-      setIsDarkMode(false);
-    } else {
-      // 다크모드 활성화: 현재 컨잘 기준 다크 컴러 생성후 일괄 적용
-      if (colors.length === 0) {
-        // 색상이 도출되지 않은 경우 먼저 스캔
-        return;
+    setIsDarkModeLoading(true);
+    try {
+      if (isDarkMode) {
+        // 다크모드 해제: 페이지 상태 리셋 후 스토어 동기화 (darkModeGenerated는 유지)
+        await sendToContent({ type: 'RESET_ALL' }, 5000);
+        resetAllToInitial();
+        setIsDarkMode(false);
+      } else {
+        // 다크모드 활성화: 현재 컬러 기준 다크 컬러 생성 후 일괄 적용
+        if (colors.length === 0) return;
+        const pairs = colors
+          .map(c => ({ from: c.hex, to: generateDarkColor(c.hex) }))
+          .filter(p => p.from !== p.to);
+        if (pairs.length === 0) return;
+        await sendToContent({ type: 'REPLACE_COLORS_BATCH', pairs }, 10000);
+        // 스토어 동기화
+        for (const { from, to } of pairs) {
+          updateColorHex(from, to);
+        }
+        setIsDarkMode(true);
+        // 최초 생성 시에만 토스트 표시
+        if (!darkModeGenerated) {
+          setDarkModeGenerated(true);
+          setShowDarkToast(true);
+          requestAnimationFrame(() => requestAnimationFrame(() => setDarkToastVisible(true)));
+          setTimeout(() => {
+            setDarkToastVisible(false);
+            setTimeout(() => setShowDarkToast(false), 300);
+          }, 3000);
+        }
       }
-      const pairs = colors
-        .map(c => ({ from: c.hex, to: generateDarkColor(c.hex) }))
-        .filter(p => p.from !== p.to);
-      if (pairs.length === 0) return;
-      await sendToContent({ type: 'REPLACE_COLORS_BATCH', pairs }, 10000);
-      // 스토어 동기화
-      for (const { from, to } of pairs) {
-        updateColorHex(from, to);
-      }
-      setIsDarkMode(true);
-      // 토스트 표시
-      setShowDarkToast(true);
-      requestAnimationFrame(() => requestAnimationFrame(() => setDarkToastVisible(true)));
-      setTimeout(() => {
-        setDarkToastVisible(false);
-        setTimeout(() => setShowDarkToast(false), 300);
-      }, 3000);
+    } finally {
+      setIsDarkModeLoading(false);
     }
-  }, [isDarkMode, colors, updateColorHex, setIsDarkMode, resetAllToInitial]);
+  }, [isDarkMode, darkModeGenerated, colors, updateColorHex, setIsDarkMode, resetAllToInitial]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   // 메시지 핸들러에서 최신 colors/mode에 접근하기 위한 ref
   const colorsRef = useRef<ColorEntry[]>(colors);
   const modeRef = useRef<typeof mode>(mode);
+  const isDarkModeRef = useRef(isDarkMode);
+  const currentUrlRef = useRef('');
   useEffect(() => { colorsRef.current = colors; }, [colors]);
   useEffect(() => { modeRef.current = mode; }, [mode]);
+  useEffect(() => { isDarkModeRef.current = isDarkMode; }, [isDarkMode]);
+  useEffect(() => { currentUrlRef.current = currentUrl; }, [currentUrl]);
 
   // selectedKey는 hex 자체 (하이라이트 및 하단 바 표시용)
   const selectedHex = selectedKey ?? null;
 
   // JSON 다운로드
   const handleDownload = useCallback(() => {
-    const data = colors.map(c => ({
+    // build light version always
+    const lightData = colors.map(c => ({
       hex: c.hex,
       initialHex: c.initialHex,
       sources: c.sources,
@@ -188,32 +210,37 @@ export default function App() {
       usageTypes: c.usageTypes,
       count: c.usages.length,
     }));
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'opencolor-export.json';
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [colors]);
-
-  // Reset: 페이지 새로고침 + store 초기화
-  const handleReset = useCallback(() => {
-    // pick 모드 UI 해제
-    if (modeRef.current === 'pick') {
-      setMode('view');
+    let wrapper: any = { light: lightData };
+    // include dark list only if dark mode has been generated/applied
+    if (isDarkMode) {
+      const darkData = colors.map(c => ({
+        hex: generateDarkColor(c.hex),
+        initialHex: c.initialHex,
+        sources: c.sources,
+        cssVarNames: c.cssVarNames,
+        tailwindClasses: c.tailwindClasses,
+        selectorClasses: c.selectorClasses,
+        usageTypes: c.usageTypes,
+        count: c.usages.length,
+      }));
+      wrapper.dark = darkData;
     }
-    // store 초기화
-    setColors([]);
-    setSelectedKey(null);
-    // 페이지 새로고침
-    sendToContent({ type: 'RELOAD_TAB' });
-  }, [setMode, setColors, setSelectedKey]);
+    const blob = new Blob([JSON.stringify(wrapper, null, 2)], { type: 'application/json' });
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    const hostname = (() => { try { return new URL(currentUrl).hostname.replace(/^www\./, ''); } catch { return 'unknown'; } })();
+    const date = new Date().toISOString().slice(0, 10);
+    a.download = `opencolor-${hostname}-${date}.json`;
+    a.click();
+    URL.revokeObjectURL(objUrl);
+  }, [colors, isDarkMode, currentUrl]);
 
   // 검색 + 카테고리 필터링
   function filterColors(list: ColorEntry[]): ColorEntry[] {
     return list.filter((entry) => {
       if (categoryFilter === 'modified') return entry.hex !== entry.initialHex;
+      if (categoryFilter === 'dev-only') return !!entry.devOnly;
       if (categoryFilter && (entry.sources[0] ?? 'stylesheet') !== categoryFilter) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
@@ -228,10 +255,35 @@ export default function App() {
     });
   }
 
-  const extractColors = useCallback(async () => {
+  // 저장된 사용자 교체 매핑 불러오기
+  async function loadReplacements(): Promise<Record<string,string>> {
+    try {
+      const res = await new Promise<Record<string, unknown>>((resolve) =>
+        chrome.storage.local.get('ocReplacements', resolve)
+      );
+      return (res['ocReplacements'] as Record<string,string>) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  const extractColors = useCallback(async (keepPickMode = false) => {
+    // pick 모드가 활성화되어 있으면 스캔 전 자동 해제 (pick mode 내부 호출 시 제외)
+    if (!keepPickMode && modeRef.current === 'pick') {
+      setMode('view');
+      sendToContent({ type: 'DISABLE_PICK_MODE' });
+      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+    }
     setLoading(true);
     setError(null);
     setSelectedKey(null);
+    // 다크모드 활성 상태 저장 후 페이지만 리셋 (isDarkMode 상태는 유지)
+    const wasInDarkMode = isDarkModeRef.current;
+    if (wasInDarkMode) {
+      await sendToContent({ type: 'RESET_ALL' }, 5000);
+      resetAllToInitial();
+    }
+
     try {
       let res = null;
 
@@ -241,21 +293,92 @@ export default function App() {
 
       if (res === null) {
         setError('timeout');
+        if (wasInDarkMode) setIsDarkMode(false);
       } else if (res?.error === 'unsupported_page') {
         setError('unsupported_page');
+        if (wasInDarkMode) setIsDarkMode(false);
       } else if (res?.error) {
         setError('unknown');
+        if (wasInDarkMode) setIsDarkMode(false);
       } else if (res?.colors) {
-        setColors(res.colors);
+        let colorsList = res.colors as import('../shared/types').ColorEntry[];
+        const replacements = await loadReplacements();
+        const pairs = Object.entries(replacements).map(([from, to]) => ({ from, to }));
+        if (pairs.length > 0) {
+          // 페이지에도 동일하게 적용
+          await sendToContent({ type: 'REPLACE_COLORS_BATCH', pairs }, 10000);
+          // 사이드패널 목록으로도 반영
+          const normMap: Record<string,string> = {};
+          Object.entries(replacements).forEach(([k,v]) => {
+            normMap[k.toLowerCase()] = v;
+          });
+          colorsList = colorsList.map((c) => {
+            const newHex = normMap[c.hex.toLowerCase()];
+            if (newHex) return { ...c, hex: newHex, key: newHex };
+            return c;
+          });
+        }
+        setColors(colorsList);
+        lastScannedUrlRef.current = currentUrlRef.current;
+        setColorsPendingRefresh(false);
+        setScanDimmed(true);
+        if (!wasInDarkMode) setDarkModeGenerated(false); // 새 스캔이면 다크모드 이력 초기화
+        // 다크모드 재적용 (탭상태 및 색상 유지)
+        if (wasInDarkMode && colorsList.length > 0) {
+          const darkPairs = colorsList
+            .map(c => ({ from: c.hex, to: generateDarkColor(c.hex) }))
+            .filter(p => p.from !== p.to);
+          if (darkPairs.length > 0) {
+            await sendToContent({ type: 'REPLACE_COLORS_BATCH', darkPairs }, 10000);
+            for (const { from, to } of darkPairs) {
+              updateColorHex(from, to);
+            }
+          }
+        }
       } else {
         setError('unknown');
+        if (wasInDarkMode) setIsDarkMode(false);
       }
     } catch {
       setError('unknown');
+      if (wasInDarkMode) setIsDarkMode(false);
     } finally {
       setLoading(false);
     }
-  }, [setColors, setLoading, setSelectedKey]);
+  }, [setColors, setLoading, setSelectedKey, resetAllToInitial, setIsDarkMode, setMode, updateColorHex, setDarkModeGenerated]);
+
+  const togglePickMode = useCallback(() => {
+    if (mode === 'pick') {
+      setMode('view');
+      sendToContent({ type: 'DISABLE_PICK_MODE' });
+      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+    } else {
+      setMode('pick');
+      sendToContent({ type: 'ENABLE_PICK_MODE' });
+      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+      handlePickActivate();
+    }
+  }, [mode, setMode, handlePickActivate]);
+
+  const domain = (() => {
+    if (!currentUrl) return '';
+    try { return new URL(currentUrl).hostname; } catch { return currentUrl; }
+  })();
+
+  // Reset: 모든 색상 초기화 + 자동 재스캔
+  const handleReset = useCallback(async () => {
+    // pick 모드 UI + 페이지 pick 모드 해제
+    if (modeRef.current === 'pick') {
+      setMode('view');
+      sendToContent({ type: 'DISABLE_PICK_MODE' });
+      sendToContent({ type: 'CLEAR_HIGHLIGHT' });
+    }
+    // 페이지 새로고침 (색상 복원 포함)
+    resetAllToInitial();
+    setIsDarkMode(false);
+    setDarkModeGenerated(false);
+    sendToContent({ type: 'RELOAD_TAB' });
+  }, [setMode, resetAllToInitial, setIsDarkMode]);
 
   // Side Panel이 닫힐 때 background가 pick mode를 해제할 수 있도록 포트 연결 유지
   // Chrome은 페이지 언로드 시 포트를 자동으로 끊고, background의 onDisconnect가 발화함
@@ -264,10 +387,58 @@ export default function App() {
     return () => port.disconnect();
   }, []);
 
+  // 현재 탭이 localhost인지 감지
+  useEffect(() => {
+    function checkTab(tabId?: number) {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const url = tabs[0]?.url ?? tabs[0]?.pendingUrl ?? '';
+        setCurrentUrl(url);
+        try {
+          const hostname = new URL(url).hostname;
+          setIsLocalhost(hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1');
+        } catch {
+          setIsLocalhost(false);
+        }
+      });
+    }
+    checkTab();
+    chrome.tabs.onActivated.addListener(checkTab);
+    chrome.tabs.onUpdated.addListener((_id, info) => {
+      if (info.status === 'complete') checkTab();
+    });
+    return () => {
+      chrome.tabs.onActivated.removeListener(checkTab);
+    };
+  }, []);
+
+  // Colors 탭: URL 변경 시 다시 스캔 버튼 노출 / 원래 사이트 복귀 시 배너 숨김
+  useEffect(() => {
+    if (!currentUrl || !lastScannedUrlRef.current) return;
+    const host = (url: string) => { try { return new URL(url).hostname; } catch { return url; } };
+    if (host(currentUrl) === host(lastScannedUrlRef.current)) {
+      setColorsPendingRefresh(false);
+    } else if (colors.length > 0) {
+      setColorsPendingRefresh(true);
+      setScanDimmed(false);
+    }
+  }, [currentUrl]);
+
+  // 컬러값 변경 시 Scan 버튼 활성화 (딤 해제)
+  useEffect(() => {
+    if (colors.some(c => c.hex !== c.initialHex)) {
+      setScanDimmed(false);
+    }
+  }, [colors]);
+
   useEffect(() => {
     extractColors();
 
     function handleMessage(message: MessageFromContent) {
+      // 페이지 피커가 열릴 때 카드 피커 모두 닫기
+      if (message.type === 'CLOSE_CARD_PICKER') {
+        triggerClosePicker();
+        return;
+      }
       // 페이지 피커에서 색상 최종 확정 → 스토어 동기화
       if (message.type === 'COLOR_CHANGED') {
         updateColorHex(message.from, message.to);
@@ -351,7 +522,7 @@ export default function App() {
       }
 
       if (!applyPicked(colorsRef.current)) {
-        extractColors().then(() => applyPicked(colorsRef.current));
+        extractColors(true).then(() => applyPicked(colorsRef.current));
       }
     }
     chrome.storage.onChanged.addListener(onStorageChanged);
@@ -403,7 +574,7 @@ export default function App() {
           {error !== 'unsupported_page' && (
             <button
               type="button"
-              onClick={extractColors}
+              onClick={() => extractColors()}
               className="text-xs px-3 py-1.5 bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] transition-colors hover:bg-gray-50"
             >
               Retry
@@ -418,7 +589,7 @@ export default function App() {
         <div className="flex flex-col items-center justify-center h-full">
           <button
             type="button"
-            onClick={extractColors}
+            onClick={() => extractColors()}
             className="flex items-center gap-[10px] h-[48px] px-[30px] rounded-[30px] bg-[#0054DC] hover:bg-[#0048C0] transition-colors"
             style={{ minWidth: '196px' }}
           >
@@ -455,79 +626,157 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen bg-[#f2f2f5]">
-      {/* Pick Mode Toast */}
-      {showPickToast && (
-        <div
-          className="fixed inset-0 flex justify-center items-center z-50 pointer-events-none"
-          style={{ transition: 'opacity 0.3s', opacity: pickToastVisible ? 1 : 0 }}
-        >
-          <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-5 py-3 rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
-            Inspect and edit colors of objects selected on this page.
-          </div>
+      {/* 상단 탭 네비게이션 */}
+      <div className={`shrink-0 h-[56px] flex items-end justify-between px-5 ${isLocalhost ? 'bg-[#404050]' : 'bg-[#808085]'}`}>
+        <div className="h-[56px] w-[48px] relative">
+          <img src="logo-opencolor.svg" alt="OpenColor" className="absolute block w-full h-full object-contain" />
         </div>
-      )}
-      {/* Dark Mode Toast */}
-      {showDarkToast && (
-        <div
-          className="fixed inset-0 flex justify-center items-center z-50 pointer-events-none"
-          style={{ transition: 'opacity 0.3s', opacity: darkToastVisible ? 1 : 0 }}
-        >
-          <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-5 py-3 rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
-            Dark mode colors applied.
-          </div>
+        <div className="flex h-[36px] items-end">
+          <button
+            type="button"
+            onClick={() => setActiveTab('colors')}
+            className={`h-full px-[30px] text-[13px] font-medium transition-colors rounded-tl-[4px] ${
+              activeTab === 'colors' ? 'bg-white text-[#606066] pointer-events-none' : `bg-black/40 text-[#ddd] ${colorsPendingRefresh || reviewPendingRefresh ? '' : 'hover:bg-black/30'}`
+            } ${activeTab === 'colors' && colorsPendingRefresh ? 'opacity-30' : ''}`}
+          >Colors</button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('review')}
+            className={`h-full px-[30px] text-[13px] font-medium transition-colors rounded-tr-[4px] ${
+              activeTab === 'review' ? 'bg-white text-[#606066] pointer-events-none' : `bg-black/40 text-[#ddd] ${colorsPendingRefresh || reviewPendingRefresh ? '' : 'hover:bg-black/30'}`
+            } ${activeTab === 'review' && reviewPendingRefresh ? 'opacity-30' : ''}`}
+          >Review</button>
         </div>
-      )}
-      {/* 툴바 (로고 + 버튼 + 검색) */}
-      <Toolbar
-        onExtract={extractColors}
-        onReset={handleReset}
-        onPickActivate={handlePickActivate}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        category={categoryFilter}
-        onCategoryChange={setCategoryFilter}
-      />
-
-      {/* Light / Dark 탭 바 */}
-      <div className="shrink-0 bg-[#808085] flex items-end pl-3">
-        {/* Light 탭 */}
-        <button
-          type="button"
-          onClick={() => { if (isDarkMode) handleDarkModeToggle(); }}
-          className={`flex items-center gap-[4px] h-[36px] px-[10px] transition-colors rounded-none ${
-            !isDarkMode ? 'bg-white' : 'bg-[#606066]'
-          }`}
-        >
-          <img
-            src={!isDarkMode ? 'icon-lightmode-on.svg' : 'icon-lightmode-off.svg'}
-            width={24} height={24} alt=""
-          />
-        </button>
-        {/* Dark 탭 */}
-        <button
-          type="button"
-          onClick={() => { if (!isDarkMode) handleDarkModeToggle(); }}
-          className={`flex items-center gap-[0px] h-[36px] pl-[10px] pr-[15px] transition-colors rounded-none ${
-            isDarkMode ? 'bg-white' : 'bg-[#606066]'
-          }`}
-        >
-          <img
-            src={isDarkMode ? 'icon-darkmode-on.svg' : 'icon-darkmode-off.svg'}
-            width={24} height={24} alt=""
-          />
-          <span className={`text-[13px] font-regular whitespace-nowrap ${isDarkMode ? 'text-[#666]' : 'text-[#eeeeee]'}`}>
-            {isDarkMode ? 'Darkmode' : 'Generate Darkmode'}
-          </span>
-        </button>
       </div>
+
+      {/* 세컨드 바 - 탭별 컨텍스트 */}
+      {activeTab === 'colors' ? (
+        <div className="shrink-0 h-[80px] flex items-end justify-between px-5 border-b border-[#ddd] bg-white">
+          {/* 라이트/다크 모드 아이콘 탭 */}
+          <div className={`flex gap-[10px] items-center transition-opacity ${colorsPendingRefresh ? 'opacity-30' : ''}`}>
+            <button
+              type="button"
+              onClick={() => { if (isDarkMode && !isDarkModeLoading) handleDarkModeToggle(); }}
+              disabled={isDarkModeLoading}
+              className={`h-9 flex items-center px-1 ${!isDarkMode ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
+            >
+              <img src="icon-lightmode.svg" width={24} height={24} alt="" />
+            </button>
+            <button
+              type="button"
+              title={darkModeGenerated ? 'Dark mode' : 'Generate Dark mode'}
+              onClick={() => { if (!isDarkMode && !isDarkModeLoading) handleDarkModeToggle(); }}
+              disabled={isDarkModeLoading}
+              className={`h-9 flex items-center px-1 ${isDarkMode ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
+            >
+              {isDarkModeLoading
+                ? <div className="w-6 h-6 border-2 border-gray-300 border-t-gray-600 rounded-full animate-spin" />
+                : <img src="icon-darkmode.svg" width={24} height={24} alt="" />
+              }
+            </button>
+          </div>
+          {/* 액션 버튼: Scan Picker Export Reset */}
+          <div className="flex gap-[10px] h-full items-center">
+            {([
+              { src: 'icon-scan.svg',     label: 'Scan',   onClick: () => extractColors(),    disabled: false, active: false, dimmed: scanDimmed, title: '이 페이지에서 사용중인 컬러정보를 가져옵니다' },
+              { src: 'icon-picker-off.svg', label: 'Picker', onClick: togglePickMode, disabled: false, active: mode === 'pick', dimmed: false, title: mode === 'pick' ? '클릭하면 선택모드가 꺼집니다' : '객체를 선택하여 색을 바꿔볼 수 있습니다' },
+              { src: 'icon-export.svg', label: 'Export', onClick: handleDownload,   disabled: colors.length === 0, active: false, dimmed: false, title: '컬러정보들을 Json으로 저장합니다' },
+              { src: 'icon-reset.svg',    label: 'Reset',  onClick: handleReset,      disabled: false, active: false, dimmed: false, title: '모든 변경사항을 초기화 합니다' },
+            ] as const).map(({ src, label, onClick, disabled, active, dimmed, title }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick as () => void}
+                disabled={disabled}
+                title={title}
+                className={`w-[40px] flex flex-col items-center justify-center rounded-[4px] overflow-hidden p-1 border disabled:opacity-40 disabled:cursor-not-allowed transition-opacity ${dimmed ? 'opacity-30 pointer-events-none border-transparent' : active ? 'bg-[#eee] border-blue-500 border-dashed' : 'border-transparent hover:bg-[#eee]'}`}
+              >
+                <img src={src} width={24} height={24} alt="" />
+                <span className="text-[11px] leading-normal text-[#666]">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="shrink-0 h-[60px] flex items-end justify-between px-5 border-b border-[#ddd] bg-white">
+          {/* Color / Design 서브탭 */}
+          <div className={`flex gap-[10px] items-center transition-opacity ${reviewPendingRefresh ? 'opacity-30' : ''}`}>
+            <button
+              type="button"
+              onClick={() => setReviewSubTab('color')}
+              className={`h-9 flex items-center px-1 text-[13px] font-semibold text-[#666] transition-colors ${reviewSubTab === 'color' ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
+            >Color</button>
+            <button
+              type="button"
+              onClick={() => setReviewSubTab('design')}
+              className={`h-9 flex items-center px-1 text-[13px] font-semibold text-[#666] transition-colors ${reviewSubTab === 'design' ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
+            >Design</button>
+          </div>
+          {/* 도메인 */}
+          {domain && (
+            <div className="flex items-center h-full">
+              <span className="text-[12px] text-[#999] truncate max-w-[180px]" title={currentUrl}>{domain}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Colors 탭 URL 변경 배너 */}
+      {activeTab === 'colors' && colorsPendingRefresh && !isLoading && (
+        <div className="shrink-0 flex items-center justify-between px-5 py-2.5 bg-[#f5f5f5] border-b border-[#e8e8e8]">
+          <span className="text-[12px] text-[#888]">페이지가 변경되었습니다.</span>
+          <button
+            type="button"
+            onClick={() => extractColors()}
+            className="text-[12px] text-[#0054DC] hover:underline"
+          >다시 스캔</button>
+        </div>
+      )}
+
+      {/* Search + Category - Colors 탭만 */}
+      {activeTab === 'colors' && (
+        <Toolbar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          category={categoryFilter}
+          onCategoryChange={setCategoryFilter}
+        />
+      )}
 
       {/* 본문 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-3 px-3 pb-3 bg-white">
-        {renderBody()}
+      <div className="flex-1 relative overflow-hidden">
+        {/* 알림 토스트 - 카드영역 상단 */}
+        {showPickToast && (
+          <div
+            className="absolute top-0 left-0 right-0 flex justify-center pt-3 z-10 pointer-events-none"
+            style={{ transition: 'opacity 0.3s', opacity: pickToastVisible ? 1 : 0 }}
+          >
+            <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-[30px] py-[14px] rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
+              페이지가 객체 선택모드로 변경되었습니다. 페이지 안에서 선택한 대상의 색을 변경할 수 있습니다.
+            </div>
+          </div>
+        )}
+        {showDarkToast && (
+          <div
+            className="absolute top-0 left-0 right-0 flex justify-center pt-3 z-10 pointer-events-none"
+            style={{ transition: 'opacity 0.3s', opacity: darkToastVisible ? 1 : 0 }}
+          >
+            <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-[30px] py-[14px] rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
+              생성된 다크모드 컬러가 미리보기로 적용되었습니다.
+            </div>
+          </div>
+        )}
+        {/* Colors/Review 탭 모두 항상 마운트 유지 → 탭 전환 시 내용 보존 */}
+        <div ref={scrollContainerRef} className={`h-full overflow-y-auto pt-0 px-5 pb-3 bg-white ${activeTab !== 'colors' ? 'hidden' : ''}`}>
+          {renderBody()}
+        </div>
+        <div className={`h-full ${activeTab !== 'review' ? 'hidden' : ''}`}>
+          <ReviewPanel reviewSubTab={reviewSubTab} currentUrl={currentUrl} onPendingRefreshChange={setReviewPendingRefresh} isActive={activeTab === 'review'} />
+        </div>
       </div>
 
-      {/* 선택된 색상 표시 */}
-      {selectedKey && selectedHex && (
+      {/* 선택된 색상 표시 - Colors 탭에서만 */}
+      {activeTab === 'colors' && selectedKey && selectedHex && (
         <div className="flex items-center gap-2 px-3 py-2 border-t border-[#ddd] bg-white">
           <div
             className="w-4 h-4 cl-color-box"
@@ -543,20 +792,6 @@ export default function App() {
           </button>
         </div>
       )}
-
-      {/* 하단 고정: Download 버튼 */}
-      <div className="shrink-0 bg-[#808085] flex items-center justify-center py-[12px]">
-        <button
-          type="button"
-          onClick={handleDownload}
-          title="Download colors as JSON"
-          disabled={colors.length === 0}
-          className="flex items-center gap-[4px] h-[32px] pl-[6px] pr-[10px] rounded-[20px] bg-transparent text-white transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <img src="icon-download.svg" width={24} height={24} alt="" />
-          <span className="text-[14px] font-normal whitespace-nowrap">Download Colors</span>
-        </button>
-      </div>
     </div>
   );
 }

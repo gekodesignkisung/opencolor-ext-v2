@@ -50,7 +50,16 @@ async function ensureContentScript(tabId: number): Promise<boolean> {
 chrome.runtime.onMessage.addListener(
   (message: MessageToContent, sender, sendResponse) => {
     if (sender.tab) {
-      // content script 발신 메시지 (ELEMENT_PICKED 등) — storage.session으로 처리하므로 여기서는 무시
+      // content script → background 직접 메시지
+      if ((message as any).type === 'FETCH_STYLESHEET') {
+        // CORS 없이 외부 stylesheet fetch (background service worker는 CORS 제한 없음)
+        fetch((message as any).url as string, { cache: 'default' })
+          .then((r) => (r.ok ? r.text() : ''))
+          .catch(() => '')
+          .then((text) => sendResponse({ text }));
+        return true; // async response
+      }
+      // 그 외 content script 메시지 (storage.session으로 처리) — 무시
       sendResponse(null);
       return true;
     }

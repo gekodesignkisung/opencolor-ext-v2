@@ -173,6 +173,20 @@ export default function ColorPicker({ color, onChange, onClose, propertyName = '
     }
   }, [tempRgb, colorFormat]);
 
+  const channelFields = colorFormat === 'rgb'
+    ? [
+        { label: 'R', value: tempRgb.r, max: 255, onChange: (v: number) => setTempRgb({ ...tempRgb, r: v }) },
+        { label: 'G', value: tempRgb.g, max: 255, onChange: (v: number) => setTempRgb({ ...tempRgb, g: v }) },
+        { label: 'B', value: tempRgb.b, max: 255, onChange: (v: number) => setTempRgb({ ...tempRgb, b: v }) },
+      ]
+    : colorFormat === 'hsv'
+    ? [
+        { label: 'H', value: Math.round(tempHsv.h), max: 360, onChange: (v: number) => setTempHsv({ ...tempHsv, h: v }) },
+        { label: 'S', value: Math.round(tempHsv.s), max: 100,  onChange: (v: number) => setTempHsv({ ...tempHsv, s: v }) },
+        { label: 'V', value: Math.round(tempHsv.v), max: 100,  onChange: (v: number) => setTempHsv({ ...tempHsv, v: v }) },
+      ]
+    : null;
+
   const currentColor = colorFormat === 'rgb'
     ? `#${((tempRgb.r << 16) | (tempRgb.g << 8) | tempRgb.b).toString(16).padStart(6, '0').toUpperCase()}`
     : hsvToHex(tempHsv.h, tempHsv.s, tempHsv.v);
@@ -191,7 +205,7 @@ export default function ColorPicker({ color, onChange, onClose, propertyName = '
           <p className="text-[15px] font-bold" style={{ color: '#777' }}>{propertyName}</p>
         </div>
 
-        {/* 1. 2D 팔레트 or RGB 슬라이더 */}
+        {/* 1. 2D ?�레??or RGB ?�라?�더 */}
         {colorFormat === 'rgb' ? (
           <div className="flex flex-col w-[260px]">
             <div ref={hueRef} className="relative w-full h-[80px] cursor-pointer" style={{ background: 'linear-gradient(to right, #000000, #ff0000)' }}
@@ -220,7 +234,7 @@ export default function ColorPicker({ color, onChange, onClose, propertyName = '
           </div>
         )}
 
-        {/* 2~4. HSV 슬라이더 */}
+        {/* 2~4. HSV ?�라?�더 */}
         {colorFormat !== 'rgb' && (
           <>
             <div ref={hueRef} className="relative w-[260px] h-[24px]"
@@ -244,7 +258,7 @@ export default function ColorPicker({ color, onChange, onClose, propertyName = '
           </>
         )}
 
-        {/* 5. 컬러 박스 + 포맷 드롭다운 */}
+        {/* 5. 컬러 박스 + ?�맷 ?�롭?�운 */}
         <div className="w-[260px] flex gap-[20px] items-center justify-center p-[20px]">
           <div className="shrink-0 size-[80px]" style={{
             backgroundColor: currentColor,
@@ -273,7 +287,7 @@ export default function ColorPicker({ color, onChange, onClose, propertyName = '
                   </div>
                 )}
               </div>
-              <div className="bg-[#e6e7ea] flex items-center justify-center overflow-clip px-[4px] relative w-[120px] h-[36px] gap-0 mt-[4px]">
+              <div className={`bg-[#e6e7ea] flex items-center justify-center overflow-clip px-[4px] relative w-[120px] gap-0 mt-[4px] ${colorFormat === 'hex' ? 'h-[36px]' : 'h-[28px]'}`}>
                 {colorFormat === 'hex' && <span className="font-medium text-[14px] text-[#354259] ml-[4px] mr-[-2px]">#</span>}
                 <input
                   type="text"
@@ -318,6 +332,28 @@ export default function ColorPicker({ color, onChange, onClose, propertyName = '
             </div>
           </div>
         </div>
+
+        {/* 채널 입력창 (RGB / HSV 모드) */}
+        {channelFields && (
+          <div className="flex px-[20px] pb-[16px] gap-[8px]">
+            {channelFields.map(({ label, value, max, onChange }) => (
+              <div key={label} className="flex-1 flex flex-col items-center gap-[4px]">
+                <span className="text-[11px] font-medium text-[#888]">{label}</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={value}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value);
+                    if (!isNaN(v)) onChange(Math.max(0, Math.min(max, v)));
+                  }}
+                  title={label}
+                  className="w-full text-center text-[11px] font-medium bg-[#f0f0f0] outline-none h-[18px] p-0 leading-[18px]"
+                />
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* 취소 / 저장 버튼 */}
         <div className="flex w-[260px]">

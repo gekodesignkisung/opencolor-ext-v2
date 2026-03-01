@@ -200,7 +200,18 @@ export default function ColorPickerPopup({ color, onChange, onClose, onCancel }:
         <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top,#000,transparent)' }} />
         <div style={{
           position: 'absolute', width: 8, height: 8,
-          border: '2px solid #fff', boxShadow: '0 0 0 1px rgba(0,0,0,0.3)',
+          // always fill with current color and choose a border that contrasts
+          background: currentHex,
+          border: `2px solid ${(() => {
+            const c = currentHex.replace('#','');
+            if (c.length !== 6) return '#fff';
+            const r = parseInt(c.slice(0,2),16);
+            const g = parseInt(c.slice(2,4),16);
+            const b = parseInt(c.slice(4,6),16);
+            // light if average > 200
+            return (r + g + b) / 3 > 200 ? '#000' : '#fff';
+          })()}`,
+          boxShadow: '0 0 0 1px rgba(0,0,0,0.3)',
           pointerEvents: 'none', transform: 'translate(-50%,-50%)',
           left: pS + '%', top: (100 - pV) + '%',
         }} />
