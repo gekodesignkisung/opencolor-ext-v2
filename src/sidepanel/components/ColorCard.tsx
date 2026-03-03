@@ -184,7 +184,7 @@ export default function ColorCard({ entry }: Props) {
           type="button"
           onClick={handleColorBoxClick}
           title="Open color picker"
-          className="cl-color-box w-[60px] h-[60px] rounded-full block"
+          className="cl-color-box w-[60px] h-[60px] rounded-tl-[20px] rounded-tr-[100px] rounded-br-[20px] rounded-bl-[20px] block"
           style={isLighterThan(localHex) ? { boxShadow: 'inset 0 0 0 1px #ddd' } : undefined}
         />
         {isModified && (
@@ -209,7 +209,7 @@ export default function ColorCard({ entry }: Props) {
       {/* 정보 영역 */}
       <div
         className={`flex-1 min-w-0 px-[12px] py-2 flex flex-col justify-center gap-1 bg-white border-b cursor-pointer select-none ${
-          (flashActive || isPicked) ? 'border-[#f59e0b] border-b-2' : 'border-[#DCDCDC]'
+          (flashActive || isPicked) ? 'border-[#f59e0b] border-b-[1px]' : 'border-[#eeeeee]'
         }`}
         onClick={handleInfoAreaClick}
       >

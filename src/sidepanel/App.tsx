@@ -317,6 +317,26 @@ export default function App() {
             if (newHex) return { ...c, hex: newHex, key: newHex };
             return c;
           });
+          // 교체 후 같은 key가 된 항목을 합침 (하나의 hex로 수렴된 경우)
+          const mergedList: typeof colorsList = [];
+          const mergeIndex = new Map<string, number>();
+          for (const card of colorsList) {
+            const i = mergeIndex.get(card.key);
+            if (i !== undefined) {
+              const base = mergedList[i];
+              base.count += card.count;
+              base.usages = [...base.usages, ...card.usages];
+              for (const t of card.usageTypes)       if (!base.usageTypes.includes(t))       base.usageTypes.push(t);
+              for (const s of card.sources)          if (!base.sources.includes(s))          base.sources.push(s);
+              for (const v of card.cssVarNames)      if (!base.cssVarNames.includes(v))      base.cssVarNames.push(v);
+              for (const t of card.tailwindClasses)  if (!base.tailwindClasses.includes(t))  base.tailwindClasses.push(t);
+              for (const t of card.selectorClasses)  if (!base.selectorClasses.includes(t))  base.selectorClasses.push(t);
+            } else {
+              mergeIndex.set(card.key, mergedList.length);
+              mergedList.push({ ...card });
+            }
+          }
+          colorsList = mergedList;
         }
         setColors(colorsList);
         lastScannedUrlRef.current = currentUrlRef.current;
