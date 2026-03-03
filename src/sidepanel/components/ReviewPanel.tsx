@@ -334,9 +334,6 @@ export default function ReviewPanel({ reviewSubTab, currentUrl, onPendingRefresh
             {(colorReview || isStreamingColor) && (
               <div>
                 <MarkdownContent text={colorReview} />
-                {isStreamingColor && (
-                  <span className="inline-block w-[2px] h-[14px] bg-[#555] ml-0.5 animate-pulse rounded-full" />
-                )}
                 {!isStreamingColor && colorReview && (
                   <div className="mt-6 mb-2 flex justify-center">
                     <button
@@ -361,9 +358,6 @@ export default function ReviewPanel({ reviewSubTab, currentUrl, onPendingRefresh
               </div>
             )}
             <MarkdownContent text={fullReview} />
-            {isStreamingFull && fullReview && (
-              <span className="inline-block w-[2px] h-[14px] bg-[#555] ml-0.5 animate-pulse rounded-full" />
-            )}
             {!isStreamingFull && fullReview && (
               <div className="mt-6 mb-2 flex justify-center">
                 <button

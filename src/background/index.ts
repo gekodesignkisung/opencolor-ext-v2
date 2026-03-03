@@ -80,6 +80,26 @@ chrome.runtime.onMessage.addListener(
         return;
       }
 
+      // chrome:// 페이지 → 지정 URL로 이동 후 로딩 완료까지 대기
+      if ((message as any).type === 'NAVIGATE_AND_WAIT') {
+        const targetUrl = (message as any).url as string;
+        const tabId = tab.id;
+        await chrome.tabs.update(tabId, { url: targetUrl });
+        await new Promise<void>((resolve) => {
+          const timeout = setTimeout(resolve, 15000);
+          function listener(updatedTabId: number, info: chrome.tabs.TabChangeInfo) {
+            if (updatedTabId === tabId && info.status === 'complete') {
+              clearTimeout(timeout);
+              chrome.tabs.onUpdated.removeListener(listener);
+              resolve();
+            }
+          }
+          chrome.tabs.onUpdated.addListener(listener);
+        });
+        sendResponse({ ok: true });
+        return;
+      }
+
       // 마지막으로 서비스한 탭 ID 저장 (side panel 닫힘 감지 시 pick mode 해제용)
       chrome.storage.session.set({ ocLastTabId: tab.id }).catch(() => {});
 

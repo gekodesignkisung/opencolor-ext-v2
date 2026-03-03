@@ -183,12 +183,12 @@ export default function ColorCard({ entry }: Props) {
         <button
           type="button"
           onClick={handleColorBoxClick}
-          title="Open color picker"
+          title="색상 선택창 열기"
           className="cl-color-box w-[60px] h-[60px] rounded-tl-[20px] rounded-tr-[100px] rounded-br-[20px] rounded-bl-[20px] block"
           style={isLighterThan(localHex) ? { boxShadow: 'inset 0 0 0 1px #ddd' } : undefined}
         />
         {isModified && (
-          <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#ccc]" title="Modified" />
+          <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#ccc]" title="수정됨" />
         )}
         {showPicker && (
           <>
@@ -248,7 +248,7 @@ export default function ColorCard({ entry }: Props) {
             <button
               type="button"
               onClick={handleHexClick}
-              title="Edit HEX value"
+              title="색상 편집"
               className="font-medium text-[12px] text-[#666] hover:text-[#333] transition-colors uppercase"
             >
               {localHex}
@@ -258,7 +258,7 @@ export default function ColorCard({ entry }: Props) {
             <button
               type="button"
               onClick={handleReset}
-              title={`Revert to original (${entry.initialHex})`}
+              title={`원래색으로 되돌리기 (${entry.initialHex})`}
               className="text-[#aaa] hover:text-[#e74c3c] transition-colors"
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -291,7 +291,7 @@ export default function ColorCard({ entry }: Props) {
             {entry.devOnly ? (
               <span
                 className="text-[10px] font-medium px-1 py-[2px] rounded-[3px] text-white bg-[#999]"
-                title="CSS token (not rendered on page)"
+                title="CSS Token (여기서 사용되지 않음)"
               >
                 Token
               </span>

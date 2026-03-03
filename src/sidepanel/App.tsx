@@ -100,16 +100,16 @@ type ErrorType = 'unsupported_page' | 'timeout' | 'unknown' | null;
 
 const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }> = {
   unsupported_page: {
-    title: 'Unsupported Page',
-    desc: 'Colors cannot be extracted from\nchrome:// or chrome-extension:// pages.',
+    title: '지원되지 않는 페이지',
+    desc: '이 사이트는 컬러추출에 제약이 있습니다.\nchrome:// or chrome-extension:// pages.',
   },
   timeout: {
-    title: 'Request Timed Out',
-    desc: 'Please refresh the tab (F5)\nand try extracting again.',
+    title: '대기시간 초과네요',
+    desc: 'F5 를 눌러서 페이지를 새로고침하고\n다시 시도해 보세요.',
   },
   unknown: {
-    title: 'Extraction Failed',
-    desc: 'Please refresh the tab (F5)\nand try extracting again.',
+    title: '컬러 추출이 안되네요',
+    desc: 'F5 를 눌러서 페이지를 새로고침하고\n다시 시도해 보세요.',
   },
 };
 
@@ -295,6 +295,12 @@ export default function App() {
         setError('timeout');
         if (wasInDarkMode) setIsDarkMode(false);
       } else if (res?.error === 'unsupported_page') {
+        // chrome://, chrome-extension://, about:, 또는 주소 없음 → google.com 자동 이동 후 재스캔
+        const curUrl = currentUrlRef.current;
+        if (!curUrl || curUrl.startsWith('chrome://') || curUrl.startsWith('chrome-extension://') || curUrl.startsWith('about:')) {
+          await sendToContent({ type: 'NAVIGATE_AND_WAIT', url: 'https://www.google.com/' }, 20000);
+          return extractColors(keepPickMode);
+        }
         setError('unsupported_page');
         if (wasInDarkMode) setIsDarkMode(false);
       } else if (res?.error) {
@@ -433,9 +439,15 @@ export default function App() {
 
   // Colors 탭: URL 변경 시 다시 스캔 버튼 노출 / 원래 사이트 복귀 시 배너 숨김
   useEffect(() => {
-    if (!currentUrl || !lastScannedUrlRef.current) return;
+    if (!lastScannedUrlRef.current) return;
     const host = (url: string) => { try { return new URL(url).hostname; } catch { return url; } };
-    if (host(currentUrl) === host(lastScannedUrlRef.current)) {
+    const isUnsupported = !currentUrl ||
+      currentUrl.startsWith('chrome://') ||
+      currentUrl.startsWith('chrome-extension://') ||
+      currentUrl.startsWith('about:');
+    if (isUnsupported) {
+      if (colors.length > 0) { setColorsPendingRefresh(true); setScanDimmed(false); }
+    } else if (host(currentUrl) === host(lastScannedUrlRef.current)) {
       setColorsPendingRefresh(false);
     } else if (colors.length > 0) {
       setColorsPendingRefresh(true);
@@ -574,7 +586,7 @@ export default function App() {
       return (
         <div className="flex flex-col items-center justify-center h-40 gap-2 text-[#888] text-sm">
           <div className="w-5 h-5 border-2 border-[#ccc] border-t-[#808085] rounded-full animate-spin" />
-          Extracting...
+          추출중...
         </div>
       );
     }
@@ -597,7 +609,7 @@ export default function App() {
               onClick={() => extractColors()}
               className="text-xs px-3 py-1.5 bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] transition-colors hover:bg-gray-50"
             >
-              Retry
+              재시도
             </button>
           )}
         </div>
@@ -605,19 +617,7 @@ export default function App() {
     }
 
     if (colors.length === 0) {
-      return (
-        <div className="flex flex-col items-center justify-center h-full">
-          <button
-            type="button"
-            onClick={() => extractColors()}
-            className="flex items-center gap-[10px] h-[48px] px-[30px] rounded-[30px] bg-[#0054DC] hover:bg-[#0048C0] transition-colors"
-            style={{ minWidth: '196px' }}
-          >
-            <img src="icon-scan.svg" width={32} height={32} alt="" />
-            <span className="text-white text-[18px] font-medium whitespace-nowrap">Scan colors</span>
-          </button>
-        </div>
-      );
+      return <div className="flex items-center justify-center h-full text-[#aaa] text-sm">추출된 컬러가 없습니다</div>;
     }
 
     const filtered = filterColors(colors);
@@ -627,7 +627,7 @@ export default function App() {
     if (visibleGroups.length === 0) {
       return (
         <div className="flex items-center justify-center h-32 text-[#aaa] text-sm">
-          No results found
+          검색 결과가 없습니다
         </div>
       );
     }
@@ -808,7 +808,7 @@ export default function App() {
             onClick={() => { setSelectedKey(null); sendToContent({ type: 'CLEAR_HIGHLIGHT' }); }}
             className="ml-auto text-xs text-[#aaa] hover:text-[#555]"
           >
-            Dismiss
+            닫기
           </button>
         </div>
       )}
