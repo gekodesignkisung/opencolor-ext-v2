@@ -40,7 +40,7 @@ function generateDarkColor(hex: string): string {
   const sPct = Math.round(s*100);
   const lPct = Math.round(l*100);
   let newL: number;
-  if (lPct >= 60)      newL = Math.max(8,  Math.min(40, 90 - lPct));  // 라이트 → 다크
+  if (lPct >= 60)      newL = Math.max(16, Math.min(46, 92 - lPct));  // 라이트 → 다크
   else if (lPct <= 35) newL = Math.max(55, Math.min(92, 110 - lPct)); // 다크 → 라이트
   else                 newL = 100 - lPct;                              // 미드 → 플립
   // HSL → Hex
@@ -151,14 +151,15 @@ export default function App() {
     setIsDarkModeLoading(true);
     try {
       if (isDarkMode) {
-        // 다크모드 해제: 페이지 상태 리셋 후 스토어 동기화 (darkModeGenerated는 유지)
-        await sendToContent({ type: 'RESET_ALL' }, 5000);
+        // 다크모드 해제: sweep=true로 !important inline 오버라이드까지 전체 정리
+        await sendToContent({ type: 'RESET_ALL', sweep: true } as any, 5000);
         resetAllToInitial();
         setIsDarkMode(false);
       } else {
         // 다크모드 활성화: 현재 컬러 기준 다크 컬러 생성 후 일괄 적용
         if (colors.length === 0) return;
         const pairs = colors
+          .filter(c => c.count > 0)
           .map(c => ({ from: c.hex, to: generateDarkColor(c.hex) }))
           .filter(p => p.from !== p.to);
         if (pairs.length === 0) return;
@@ -348,19 +349,10 @@ export default function App() {
         lastScannedUrlRef.current = currentUrlRef.current;
         setColorsPendingRefresh(false);
         setScanDimmed(true);
-        if (!wasInDarkMode) setDarkModeGenerated(false); // 새 스캔이면 다크모드 이력 초기화
-        // 다크모드 재적용 (탭상태 및 색상 유지)
-        if (wasInDarkMode && colorsList.length > 0) {
-          const darkPairs = colorsList
-            .map(c => ({ from: c.hex, to: generateDarkColor(c.hex) }))
-            .filter(p => p.from !== p.to);
-          if (darkPairs.length > 0) {
-            await sendToContent({ type: 'REPLACE_COLORS_BATCH', darkPairs }, 10000);
-            for (const { from, to } of darkPairs) {
-              updateColorHex(from, to);
-            }
-          }
-        }
+        setDarkModeGenerated(false); // 새 스캔이면 다크모드 이력 초기화
+        // 다크모드 해제 후 라이트모드로 유지, colors 탭으로 이동
+        if (wasInDarkMode) setIsDarkMode(false);
+        setActiveTab('colors');
       } else {
         setError('unknown');
         if (wasInDarkMode) setIsDarkMode(false);
@@ -371,7 +363,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [setColors, setLoading, setSelectedKey, resetAllToInitial, setIsDarkMode, setMode, updateColorHex, setDarkModeGenerated]);
+  }, [setColors, setLoading, setSelectedKey, resetAllToInitial, setIsDarkMode, setMode, updateColorHex, setDarkModeGenerated, setActiveTab]);
 
   const togglePickMode = useCallback(() => {
     if (mode === 'pick') {

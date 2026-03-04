@@ -1261,7 +1261,8 @@ function onPickHover(e: MouseEvent): void {
   // 피커 또는 선택 메뉴가 열려 있으면 outline 잠금
   if (document.getElementById(PAGE_PICKER_ID)) return;
   if (document.getElementById(HOVER_MENU_ID)) return;
-  const rawTarget = e.target as Element;
+  // composedPath()[0]: Shadow DOM retargeting 우회 (e.target은 shadow host로 retarget됨)
+  const rawTarget = (e.composedPath?.()[0] as Element | undefined) ?? (e.target as Element);
   // SVGElement는 CSS outline이 표시되지 않으므로 가장 가까운 HTMLElement 조상 사용
   let el: HTMLElement;
   if (rawTarget instanceof HTMLElement) {
@@ -1417,7 +1418,9 @@ function suppressEvent(e: Event): void {
 function setupPickInDoc(doc: Document): void {
   injectPickStyleInDoc(doc);
   const win = doc.defaultView ?? window;
-  doc.addEventListener('mouseover', onPickHover);
+  // window 레벨 capture: Next.js등이 document 레벨 capture로 stopImmediatePropagation 해도 우리가 먼저 처리
+  // composedPath와 함께 사용 시 Shadow DOM 내부 요소도 정확히 잡음
+  win.addEventListener('mouseover', onPickHover, true);
   // pointerdown: 이벤트 차단 + hex 저장
   win.addEventListener('pointerdown', onPickDown, true);
   // pointerup: 새 유저 제스처로 컬러피커 오픈
@@ -1430,7 +1433,7 @@ function setupPickInDoc(doc: Document): void {
 
 function teardownPickInDoc(doc: Document): void {
   const win = doc.defaultView ?? window;
-  doc.removeEventListener('mouseover', onPickHover);
+  win.removeEventListener('mouseover', onPickHover, true);
   doc.querySelectorAll(`.${PICK_HOVER_CLASS}`).forEach((el) => el.classList.remove(PICK_HOVER_CLASS));
   win.removeEventListener('pointerdown', onPickDown, true);
   win.removeEventListener('pointerup', onPickUp, true);
@@ -1584,7 +1587,7 @@ function replaceColor(fromHex: string, toHexVal: string, cssVarMap: Map<string, 
   });
 }
 
-function resetAllColors(): void {
+function resetAllColors(sweep = false): void {
   // 인라인 스타일 먼저 복원 (스코프 CSS 변수 포함)
   originalStyleMap.forEach((propMap, el) => {
     propMap.forEach((originalValue, prop) => {
@@ -1606,6 +1609,43 @@ function resetAllColors(): void {
     }
   });
   originalCssVarMap.clear();
+
+  // sweep 모드: React 리렌더 등으로 originalStyleMap ref가 stale해졌을 경우
+  // DOM 전체를 순회해 !important inline color 오버라이드를 강제 제거
+  if (sweep) {
+    const pickerHost = document.getElementById(PAGE_PICKER_ID);
+    const menuHost   = document.getElementById(HOVER_MENU_ID);
+    getAllElements().forEach((el) => {
+      if (pickerHost?.contains(el) || menuHost?.contains(el)) return;
+      COLOR_PROP_DEFS.forEach(({ prop }) => {
+        if ((el as HTMLElement).style?.getPropertyPriority(prop) === 'important') {
+          (el as HTMLElement).style.removeProperty(prop);
+        }
+      });
+    });
+    // scoped CSS 변수도 정리: document.documentElement 이외 요소에 직접 override된 vars
+    const allVarNames = new Set<string>();
+    Array.from(document.styleSheets).forEach((sheet) => {
+      try {
+        Array.from(sheet.cssRules || []).forEach((rule) => {
+          if (!(rule instanceof CSSStyleRule)) return;
+          const style = (rule as CSSStyleRule).style;
+          for (let i = 0; i < style.length; i++) {
+            const p = style[i];
+            if (p.startsWith('--')) allVarNames.add(p);
+          }
+        });
+      } catch { /* cross-origin */ }
+    });
+    getAllElements().forEach((el) => {
+      if (el === document.documentElement) return;
+      allVarNames.forEach((varName) => {
+        if ((el as HTMLElement).style?.getPropertyValue(varName)) {
+          (el as HTMLElement).style.removeProperty(varName);
+        }
+      });
+    });
+  }
 }
 
 // ─── 스크롤 후 색상 추출 (lazy-loading SPA 대응) ─────────────────────────────
@@ -1737,7 +1777,7 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
       for (const { from, to } of msg.pairs) replaceColor(from, to);
       sendResponse({ ok: true });
       break;
-    case 'RESET_ALL': resetAllColors(); sendResponse({ ok: true }); break;
+    case 'RESET_ALL': resetAllColors(!!(msg as any).sweep); sendResponse({ ok: true }); break;
     case 'HIDE_PAGE_PICKER': hidePagePicker(); sendResponse({ ok: true }); break;
   }
   return true;
