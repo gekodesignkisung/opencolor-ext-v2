@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback, useEffect } from 'react';
 import type { ColorEntry, ColorSource } from '../../shared/types';
 import { useColorStore } from '../store/colorStore';
 import ColorPickerPopup from './ColorPickerPopup';
+import { t } from '../../i18n';
 
 interface Props {
   entry: ColorEntry;
@@ -37,7 +38,7 @@ function sendToContent(message: object) {
 }
 
 export default function ColorCard({ entry }: Props) {
-  const { pickerKey, setPickerKey, updateColorHex, pickedKeys, closePickerSignal } = useColorStore();
+  const { pickerKey, setPickerKey, updateColorHex, pickedKeys, closePickerSignal, language } = useColorStore();
   const [showPicker, setShowPicker] = useState(false);
   const [editingHex, setEditingHex] = useState(false);
   const [hexInput, setHexInput] = useState(entry.hex);
@@ -183,12 +184,12 @@ export default function ColorCard({ entry }: Props) {
         <button
           type="button"
           onClick={handleColorBoxClick}
-          title="색상 선택창 열기"
+          title={t(language,'open_picker')}
           className="cl-color-box w-[60px] h-[60px] rounded-tl-[20px] rounded-tr-[100px] rounded-br-[20px] rounded-bl-[20px] block"
           style={isLighterThan(localHex) ? { boxShadow: 'inset 0 0 0 1px #ddd' } : undefined}
         />
         {isModified && (
-          <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#ccc]" title="수정됨" />
+          <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#ccc]" title={t(language,'modified')} />
         )}
         {showPicker && (
           <>
@@ -258,7 +259,7 @@ export default function ColorCard({ entry }: Props) {
             <button
               type="button"
               onClick={handleReset}
-              title={`원래색으로 되돌리기 (${entry.initialHex})`}
+              title={`${t(language,'revert_original')} (${entry.initialHex})`}
               className="text-[#aaa] hover:text-[#e74c3c] transition-colors"
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">

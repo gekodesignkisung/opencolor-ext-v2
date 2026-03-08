@@ -1,17 +1,18 @@
 import React, { useEffect } from 'react';
 import { useColorStore } from '../store/colorStore';
+import { t } from '../../i18n';
 import type { ColorSource } from '../../shared/types';
 
 export type CategoryFilter = ColorSource | '' | 'modified' | 'dev-only';
 
-const CATEGORIES: { value: CategoryFilter; label: string }[] = [
-  { value: '',           label: 'All Category' },
-  { value: 'modified',   label: 'Modified' },
-  { value: 'css-var',    label: 'CSS Variables' },
-  { value: 'tailwind',   label: 'Tailwind' },
-  { value: 'inline',     label: 'Inline Style' },
-  { value: 'stylesheet', label: 'Stylesheet' },
-  { value: 'dev-only',   label: 'Token' },
+const CATEGORIES: { value: CategoryFilter; labelKey: string }[] = [
+  { value: '',           labelKey: 'all_category' },
+  { value: 'modified',   labelKey: 'modified' },
+  { value: 'css-var',    labelKey: 'css_variables' },
+  { value: 'tailwind',   labelKey: 'tailwind' },
+  { value: 'inline',     labelKey: 'inline_style' },
+  { value: 'stylesheet', labelKey: 'stylesheet' },
+  { value: 'dev-only',   labelKey: 'token' },
 ];
 
 interface Props {
@@ -22,7 +23,7 @@ interface Props {
 }
 
 export default function Toolbar({ searchQuery, onSearchChange, category, onCategoryChange }: Props) {
-  const { colors } = useColorStore();
+  const { colors, language } = useColorStore();
 
   const availableCategories = CATEGORIES.filter(({ value }) => {
     if (value === '') return true;
@@ -45,13 +46,13 @@ export default function Toolbar({ searchQuery, onSearchChange, category, onCateg
           type="text"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search"
+          placeholder={t(language,'search_placeholder')}
           className="w-full bg-transparent text-[#666] text-[12px] font-medium placeholder-[#888] outline-none"
         />
         {searchQuery && (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={t(language,'clear_search')}
             onClick={() => onSearchChange('')}
             className="shrink-0 text-[#999] hover:text-[#555] ml-1"
           >
@@ -66,12 +67,12 @@ export default function Toolbar({ searchQuery, onSearchChange, category, onCateg
         <select
           value={category}
           onChange={(e) => onCategoryChange(e.target.value as CategoryFilter)}
-          aria-label="Category filter"
+          aria-label={t(language,'category_filter')}
           className="appearance-none h-8 w-[132px] bg-[#eeeeee] text-[#222] text-[12px] font-medium pl-2 pr-6 outline-none cursor-pointer rounded-[4px] border-0"
         >
           {availableCategories.map((c) => (
             <option key={c.value} value={c.value}>
-              {c.value === '' ? `Total: ${colors.length}` : c.label}
+              {c.value === '' ? `${t(language,'all_category')}: ${colors.length}` : t(language,c.labelKey)}
             </option>
           ))}
         </select>

@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useColorStore } from '../store/colorStore';
+import { t } from '../../i18n';
 
 interface Props {
   color: string;
@@ -44,6 +46,7 @@ function hsvToRgb(h: number, s: number, v: number): [number,number,number] {
 type ColorFmt = 'hex' | 'rgb' | 'hsv';
 
 export default function ColorPickerPopup({ color, onChange, onClose, onCancel }: Props) {
+  const { language } = useColorStore();
   const [pH, setPH] = useState<number>(() => hexToHsv(color)[0]);
   const [pS, setPS] = useState<number>(() => hexToHsv(color)[1]);
   const [pV, setPV] = useState<number>(() => hexToHsv(color)[2]);
@@ -370,7 +373,7 @@ export default function ColorPickerPopup({ color, onChange, onClose, onCancel }:
           onMouseLeave={e => { const img = e.currentTarget.querySelector('img') as HTMLImageElement; if (img) img.style.transform = ''; }}
           style={{ flex: 1, height: 50, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#777' }}
         >
-          <img src="icon-picker-cancel.svg" width={40} height={40} alt="Cancel" style={{ transition: 'transform 0.15s ease' }} />
+          <img src="icon-picker-cancel.svg" width={40} height={40} alt={t(language,'cancel')} style={{ transition: 'transform 0.15s ease' }} />
         </button>
         <button
           type="button"
@@ -379,7 +382,7 @@ export default function ColorPickerPopup({ color, onChange, onClose, onCancel }:
           onMouseLeave={e => { const img = e.currentTarget.querySelector('img') as HTMLImageElement; if (img) img.style.transform = ''; }}
           style={{ flex: 1, height: 50, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#999' }}
         >
-          <img src="icon-picker-ok.svg" width={40} height={40} alt="OK" style={{ transition: 'transform 0.15s ease' }} />
+          <img src="icon-picker-ok.svg" width={40} height={40} alt={t(language,'ok')} style={{ transition: 'transform 0.15s ease' }} />
         </button>
       </div>
     </div>

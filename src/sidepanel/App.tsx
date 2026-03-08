@@ -3,9 +3,9 @@ import { useColorStore } from './store/colorStore';
 import Toolbar from './components/Toolbar';
 import type { CategoryFilter } from './components/Toolbar';
 import ColorCard from './components/ColorCard';
-import ReviewPanel from './components/ReviewPanel';
 import type { ColorEntry, ColorSource, UsageType } from '../shared/types';
 import type { MessageFromContent } from '../shared/messages';
+import { t } from '../i18n';
 
 // 타임아웃 포함 메시지 전송 (promise가 영원히 pending 되는 것을 방지)
 function sendToContent(message: object, timeoutMs = 30000): Promise<any> {
@@ -98,27 +98,35 @@ function CollapsibleGroup({ source, count, children }: { source: ColorSource; co
 
 type ErrorType = 'unsupported_page' | 'timeout' | 'unknown' | null;
 
-const ERROR_MSG: Record<NonNullable<ErrorType>, { title: string; desc: string }> = {
-  unsupported_page: {
-    title: '지원되지 않는 페이지',
-    desc: '이 사이트는 컬러추출에 제약이 있습니다.\nchrome:// or chrome-extension:// pages.',
-  },
-  timeout: {
-    title: '대기시간 초과네요',
-    desc: 'F5 를 눌러서 페이지를 새로고침하고\n다시 시도해 보세요.',
-  },
-  unknown: {
-    title: '컬러 추출이 안되네요',
-    desc: 'F5 를 눌러서 페이지를 새로고침하고\n다시 시도해 보세요.',
-  },
-};
+function getErrorMsg(lang: string, error: NonNullable<ErrorType>): { title: string; desc: string } {
+  let titleKey: string;
+  if (error === 'unsupported_page') titleKey = 'unsupported_page_title';
+  else if (error === 'timeout') titleKey = 'timeout_title';
+  else titleKey = 'unknown_title';
+  const descKey = error === 'unsupported_page' ? 'unsupported_page_desc' :
+                  error === 'timeout' ? 'timeout_desc' :
+                  'unknown_desc';
+  return { title: t(lang, titleKey), desc: t(lang, descKey) };
+}
 
 const USAGE_PRIORITY: UsageType[] = ['background', 'text', 'border', 'other'];
 
 export default function App() {
-  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys, isDarkMode, setIsDarkMode, resetAllToInitial, triggerClosePicker } = useColorStore();
-  const [activeTab, setActiveTab] = useState<'colors' | 'review'>('colors');
-  const [reviewSubTab, setReviewSubTab] = useState<'color' | 'design'>('color');
+  const { colors, setColors, setLoading, isLoading, setSelectedKey, selectedKey, mode, setMode, updateColorHex, setPickedKeys, isDarkMode, setIsDarkMode, resetAllToInitial, triggerClosePicker, language, setLanguage } = useColorStore();
+  const [activeTab, setActiveTab] = useState<'colors'>('colors');
+
+  // load persisted language
+  useEffect(() => {
+    chrome.storage.local.get('ocLanguage', (res) => {
+      const lang = res.ocLanguage as string | undefined;
+      if (lang === 'ko' || lang === 'en') setLanguage(lang as any);
+    });
+  }, [setLanguage]);
+
+  // persist on change
+  useEffect(() => {
+    chrome.storage.local.set({ ocLanguage: language });
+  }, [language]);
   const [currentUrl, setCurrentUrl] = useState('');
   const [error, setError] = useState<ErrorType>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -127,7 +135,6 @@ export default function App() {
   const [isDarkModeLoading, setIsDarkModeLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('');
   const [colorsPendingRefresh, setColorsPendingRefresh] = useState(false);
-  const [reviewPendingRefresh, setReviewPendingRefresh] = useState(false);
   const [scanDimmed, setScanDimmed] = useState(false);
   const [darkModeGenerated, setDarkModeGenerated] = useState(false);
   const lastScannedUrlRef = useRef<string>('');
@@ -232,7 +239,8 @@ export default function App() {
     a.href = objUrl;
     const hostname = (() => { try { return new URL(currentUrl).hostname.replace(/^www\./, ''); } catch { return 'unknown'; } })();
     const date = new Date().toISOString().slice(0, 10);
-    a.download = `opencolor-${hostname}-${date}.json`;
+    const prefix = t(language, 'download_filename_prefix') || 'opencolor';
+    a.download = `${prefix}-${hostname}-${date}.json`;
     a.click();
     URL.revokeObjectURL(objUrl);
   }, [colors, isDarkMode, currentUrl]);
@@ -578,13 +586,13 @@ export default function App() {
       return (
         <div className="flex flex-col items-center justify-center h-40 gap-2 text-[#888] text-sm">
           <div className="w-5 h-5 border-2 border-[#ccc] border-t-[#808085] rounded-full animate-spin" />
-          추출중...
+          {t(language,'extracting')}
         </div>
       );
     }
 
     if (error) {
-      const { title, desc } = ERROR_MSG[error];
+      const { title, desc } = getErrorMsg(language, error);
       return (
         <div className="flex flex-col items-center justify-center h-40 gap-3 px-4 text-center">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="1.5">
@@ -601,7 +609,7 @@ export default function App() {
               onClick={() => extractColors()}
               className="text-xs px-3 py-1.5 bg-white shadow-[0px_3px_6px_rgba(0,0,0,0.1)] text-[#666] transition-colors hover:bg-gray-50"
             >
-              재시도
+              {t(language,'retry')}
             </button>
           )}
         </div>
@@ -609,7 +617,7 @@ export default function App() {
     }
 
     if (colors.length === 0) {
-      return <div className="flex items-center justify-center h-full text-[#aaa] text-sm">추출된 컬러가 없습니다</div>;
+      return <div className="flex items-center justify-center h-full text-[#aaa] text-sm">{t(language,'no_colors')}</div>;
     }
 
     const filtered = filterColors(colors);
@@ -619,7 +627,7 @@ export default function App() {
     if (visibleGroups.length === 0) {
       return (
         <div className="flex items-center justify-center h-32 text-[#aaa] text-sm">
-          검색 결과가 없습니다
+          {t(language,'search_no_results')}
         </div>
       );
     }
@@ -639,31 +647,10 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen bg-[#f2f2f5]">
       {/* 상단 탭 네비게이션 */}
-      <div className={`shrink-0 h-[56px] flex items-end justify-between px-5 ${isLocalhost ? 'bg-[#404050]' : 'bg-[#808085]'}`}>
-        <div className="h-[56px] w-[48px] relative">
-          <img src="logo-opencolor.svg" alt="OpenColor" className="absolute block w-full h-full object-contain" />
-        </div>
-        <div className="flex h-[36px] items-end">
-          <button
-            type="button"
-            onClick={() => setActiveTab('colors')}
-            className={`h-full px-[30px] text-[13px] font-medium transition-colors rounded-tl-[4px] ${
-              activeTab === 'colors' ? 'bg-white text-[#606066] pointer-events-none' : `bg-black/40 text-[#ddd] ${colorsPendingRefresh || reviewPendingRefresh ? '' : 'hover:bg-black/30'}`
-            } ${activeTab === 'colors' && colorsPendingRefresh ? 'opacity-30' : ''}`}
-          >Colors</button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('review')}
-            className={`h-full px-[30px] text-[13px] font-medium transition-colors rounded-tr-[4px] ${
-              activeTab === 'review' ? 'bg-white text-[#606066] pointer-events-none' : `bg-black/40 text-[#ddd] ${colorsPendingRefresh || reviewPendingRefresh ? '' : 'hover:bg-black/30'}`
-            } ${activeTab === 'review' && reviewPendingRefresh ? 'opacity-30' : ''}`}
-          >Review</button>
-        </div>
-      </div>
+      {/* top bar removed */}
 
       {/* 세컨드 바 - 탭별 컨텍스트 */}
-      {activeTab === 'colors' ? (
-        <div className="shrink-0 h-[80px] flex items-end justify-between px-5 border-b border-[#ddd] bg-white">
+      <div className="shrink-0 h-[80px] flex items-end justify-between px-5 border-b border-[#ddd] bg-white">
           {/* 라이트/다크 모드 아이콘 탭 */}
           <div className={`flex gap-[10px] items-center transition-opacity ${colorsPendingRefresh ? 'opacity-30' : ''}`}>
             <button
@@ -676,7 +663,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              title={darkModeGenerated ? 'Dark mode' : 'Generate Dark mode'}
+              title={darkModeGenerated ? t(language,'dark_mode_tooltip') : t(language,'generate_dark_tooltip')}
               onClick={() => { if (!isDarkMode && !isDarkModeLoading) handleDarkModeToggle(); }}
               disabled={isDarkModeLoading}
               className={`h-9 flex items-center px-1 ${isDarkMode ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
@@ -688,12 +675,11 @@ export default function App() {
             </button>
           </div>
           {/* 액션 버튼: Scan Picker Export Reset */}
-          <div className="flex gap-[10px] h-full items-center">
+          <div className="flex gap-[4px] h-full items-center">
             {([
-              { src: 'icon-scan.svg',     label: 'Scan',   onClick: () => extractColors(),    disabled: false, active: false, dimmed: scanDimmed, title: '이 페이지에서 사용중인 컬러정보를 가져옵니다' },
-              { src: 'icon-picker-off.svg', label: 'Picker', onClick: togglePickMode, disabled: false, active: mode === 'pick', dimmed: false, title: mode === 'pick' ? '클릭하면 선택모드가 꺼집니다' : '객체를 선택하여 색을 바꿔볼 수 있습니다' },
-              { src: 'icon-export.svg', label: 'Export', onClick: handleDownload,   disabled: colors.length === 0, active: false, dimmed: false, title: '컬러정보들을 Json으로 저장합니다' },
-              { src: 'icon-reset.svg',    label: 'Reset',  onClick: handleReset,      disabled: false, active: false, dimmed: false, title: '모든 변경사항을 초기화 합니다' },
+              { src: 'icon-scan.svg',     label: t(language,'Scan colors'),   onClick: () => extractColors(),    disabled: false, active: false, dimmed: scanDimmed, title: t(language,'scan_tooltip') },
+              { src: 'icon-picker-off.svg', label: t(language,'Pick & Edit'), onClick: togglePickMode, disabled: false, active: mode === 'pick', dimmed: false, title: mode === 'pick' ? t(language,'picker_off_tooltip') : t(language,'picker_tooltip') },
+              { src: 'icon-reset.svg',    label: t(language,'Reset'),  onClick: handleReset,      disabled: false, active: false, dimmed: false, title: t(language,'reset_tooltip') ?? '' },
             ] as const).map(({ src, label, onClick, disabled, active, dimmed, title }) => (
               <button
                 key={label}
@@ -701,47 +687,24 @@ export default function App() {
                 onClick={onClick as () => void}
                 disabled={disabled}
                 title={title}
-                className={`w-[40px] flex flex-col items-center justify-center rounded-[4px] overflow-hidden p-1 border disabled:opacity-40 disabled:cursor-not-allowed transition-opacity ${dimmed ? 'opacity-30 pointer-events-none border-transparent' : active ? 'bg-[#eee] border-blue-500 border-dashed' : 'border-transparent hover:bg-[#eee]'}`}
+                className={`flex flex-col items-center justify-center rounded-[6px] overflow-hidden p-1 border disabled:opacity-40 disabled:cursor-not-allowed transition-opacity ${dimmed ? 'opacity-30 pointer-events-none border-transparent' : active ? 'bg-[#eee] border-blue-500 border-dashed' : 'border-transparent hover:bg-[#eee]'}`}
               >
-                <img src={src} width={24} height={24} alt="" />
-                <span className="text-[11px] leading-normal text-[#666]">{label}</span>
+                <img src={src} width={30} height={30} alt="" />
+                <span className="text-[12px] font-semibold leading-normal text-[#666]">{label}</span>
               </button>
             ))}
           </div>
         </div>
-      ) : (
-        <div className="shrink-0 h-[60px] flex items-end justify-between px-5 border-b border-[#ddd] bg-white">
-          {/* Color / Design 서브탭 */}
-          <div className={`flex gap-[10px] items-center transition-opacity ${reviewPendingRefresh ? 'opacity-30' : ''}`}>
-            <button
-              type="button"
-              onClick={() => setReviewSubTab('color')}
-              className={`h-9 flex items-center px-1 text-[13px] font-semibold text-[#666] transition-colors ${reviewSubTab === 'color' ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
-            >Color</button>
-            <button
-              type="button"
-              onClick={() => setReviewSubTab('design')}
-              className={`h-9 flex items-center px-1 text-[13px] font-semibold text-[#666] transition-colors ${reviewSubTab === 'design' ? 'border-b-2 border-[#666] pointer-events-none' : ''}`}
-            >Design</button>
-          </div>
-          {/* 도메인 */}
-          {domain && (
-            <div className="flex items-center h-full">
-              <span className="text-[12px] text-[#999] truncate max-w-[180px]" title={currentUrl}>{domain}</span>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Colors 탭 URL 변경 배너 */}
       {activeTab === 'colors' && colorsPendingRefresh && !isLoading && (
         <div className="shrink-0 flex items-center justify-between px-5 py-2.5 bg-[#f5f5f5] border-b border-[#e8e8e8]">
-          <span className="text-[12px] text-[#888]">페이지가 변경되었습니다.</span>
+          <span className="text-[12px] text-[#888]">{t(language,'page_changed')}</span>
           <button
             type="button"
             onClick={() => extractColors()}
             className="text-[12px] text-[#0054DC] hover:underline"
-          >다시 스캔</button>
+          >{t(language,'rescan')}</button>
         </div>
       )}
 
@@ -764,7 +727,7 @@ export default function App() {
             style={{ transition: 'opacity 0.3s', opacity: pickToastVisible ? 1 : 0 }}
           >
             <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-[30px] py-[14px] rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
-              페이지가 객체 선택모드로 변경되었습니다. 페이지 안에서 선택한 대상의 색을 변경할 수 있습니다.
+              {t(language,'pick_mode_toast')}
             </div>
           </div>
         )}
@@ -774,16 +737,13 @@ export default function App() {
             style={{ transition: 'opacity 0.3s', opacity: darkToastVisible ? 1 : 0 }}
           >
             <div className="bg-[#1a1a1a]/90 text-white text-[13px] font-medium px-[30px] py-[14px] rounded-2xl shadow-xl max-w-[240px] text-center leading-snug">
-              생성된 다크모드 컬러가 미리보기로 적용되었습니다.
+              {t(language,'dark_toast')}
             </div>
           </div>
         )}
-        {/* Colors/Review 탭 모두 항상 마운트 유지 → 탭 전환 시 내용 보존 */}
+        {/* Colors 탭 마운트 유지 → 탭 전환 시 내용 보존 */}
         <div ref={scrollContainerRef} className={`h-full overflow-y-auto pt-0 px-5 pb-3 bg-white ${activeTab !== 'colors' ? 'hidden' : ''}`}>
           {renderBody()}
-        </div>
-        <div className={`h-full ${activeTab !== 'review' ? 'hidden' : ''}`}>
-          <ReviewPanel reviewSubTab={reviewSubTab} currentUrl={currentUrl} onPendingRefreshChange={setReviewPendingRefresh} isActive={activeTab === 'review'} />
         </div>
       </div>
 
@@ -800,10 +760,33 @@ export default function App() {
             onClick={() => { setSelectedKey(null); sendToContent({ type: 'CLEAR_HIGHLIGHT' }); }}
             className="ml-auto text-xs text-[#aaa] hover:text-[#555]"
           >
-            닫기
+            {t(language,'close') ?? 'Close'}
           </button>
         </div>
       )}
+      {/* bottom tab menu tucked at page bottom */}
+      <div className="shrink-0 h-[64px] flex items-center justify-between px-5 bg-white border-t border-[#ddd]">
+        <div className="flex items-center gap-2">
+
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value as any)}
+            className="text-[13px] bg-transparent border-none outline-none cursor-pointer"
+          >
+            <option value="ko">한국어</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={colors.length === 0}
+          className="flex items-center gap-1 text-[13px] font-semibold text-[#666] hover:bg-[#eee] hover:rounded-[6px] px-3 py-1 rounded disabled:opacity-40"
+        >
+          <img src="icon-export.svg" alt="" className="w-6 h-6" />
+          {t(language, 'export')}
+        </button>
+      </div>
     </div>
   );
 }

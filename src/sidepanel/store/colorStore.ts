@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ColorEntry, Mode } from '../../shared/types';
+import type { Language } from '../i18n';
 
 // 저장 키
 const REPLACEMENTS_KEY = 'ocReplacements';
@@ -55,6 +56,8 @@ interface ColorState {
   closePickerSignal: number;  // 증가할 때마다 열린 카드 피커 모두 닫기
   mode: Mode;
   isLoading: boolean;
+  language: Language;
+  setLanguage: (lang: Language) => void;
 
   // setColors: 쫐여 시 initialHex 세팅 (reset 기준점)
   setColors: (colors: ColorEntry[]) => void;
@@ -78,6 +81,8 @@ export const useColorStore = create<ColorState>((set) => ({
   mode: 'view',
   isLoading: false,
   isDarkMode: false,
+  language: 'en',
+  // optionally initialize from storage? handled in App
 
   // setColors: 쫐여 시 initialHex 세팅 (reset 기준점)
   setColors: (colors) =>
@@ -95,6 +100,7 @@ export const useColorStore = create<ColorState>((set) => ({
   })),
   setLoading: (loading) => set({ isLoading: loading }),
   setIsDarkMode: (v) => set({ isDarkMode: v }),
+  setLanguage: (lang) => set({ language: lang }),
   resetAllToInitial: () => {
     set((state) => ({
       colors: state.colors.map((c) =>
